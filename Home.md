@@ -1,11 +1,12 @@
 # Trufflerr Wiki
 
-Documentation for installing, building, and operating Trufflerr on Linux and Raspberry Pi devices.
+Documentation for installing, building, and operating Trufflerr on Linux and Raspberry Pi devices, including its passive network-analysis features.
 
 ## Getting started
 
 - [Install directly on a Raspberry Pi Zero / ARMv6 device](Installation)
 - [Build the ARMv6 binary on another Linux computer](Build-for-Raspberry-Pi-ARMv6)
+- [Network Intelligence](Network-Intelligence)
 
 ## Project
 
