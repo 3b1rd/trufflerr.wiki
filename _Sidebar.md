@@ -15,7 +15,7 @@
 
 **Application and hardware**
 - [[Configuration and Runtime]]
-- [[Controller, UI and Hardware]]
+- [[Controller-UI-and-Hardware]]
 
 **Development and troubleshooting**
 - [[Diagnostics and Failure Handling]]
