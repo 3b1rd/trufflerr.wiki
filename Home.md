@@ -1,12 +1,25 @@
 # Trufflerr Wiki
 
-Documentation for installing, building, and operating Trufflerr on Linux and Raspberry Pi devices, including its passive network-analysis features.
+Technical documentation for Trufflerr, a passive Wi-Fi and Ethernet packet capture application for Linux and Raspberry Pi devices.
 
 ## Getting started
 
-- [Install directly on a Raspberry Pi Zero / ARMv6 device](Installation)
-- [Build the ARMv6 binary on another Linux computer](Build-for-Raspberry-Pi-ARMv6)
+- [Installation](Installation)
+- [Build for Raspberry Pi ARMv6](Build-for-Raspberry-Pi-ARMv6)
+
+## Technical documentation
+
+Guides to the internal architecture, packet capture pipeline, storage, hardware integration, and development.
+
+- [Architecture](Architecture)
+- [Capture Pipeline](Capture-Pipeline)
+- [Packet Processing](Packet-Processing)
 - [Network Intelligence](Network-Intelligence)
+- [Storage and Data Model](Storage-and-Data-Model)
+- [Configuration and Runtime](Configuration-and-Runtime)
+- [Controller, UI and Hardware](Controller-UI-and-Hardware)
+- [Diagnostics and Failure Handling](Diagnostics-and-Failure-Handling)
+- [Testing and Extension Guide](Testing-and-Extension-Guide)
 
 ## Project
 
