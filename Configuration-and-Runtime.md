@@ -1,77 +1,49 @@
 # Configuration and Runtime
 
-## Configuration sources and precedence
+Trufflerr is configured by command-line flags, by a small JSON settings file that the device edits for you, and by the controller at run time. Flags always win over saved values.
 
-Trufflerr accepts command-line flags and persists selected preferences in a JSON settings file.
+## How a run starts
 
-The default settings file is `trufflerr.json`, configurable with `-config`. The SQLite index path defaults to `trufflerr.db`, configurable with `-db`.
+`Run()` in `monitor_capture.go`: parse flags → load `trufflerr.json` → discover interfaces → pick one (flag, saved choice, or selector) → set Wi-Fi monitor mode → create data directories and open SQLite → build the controller and wire its callbacks → open and bind the socket (filter first) → start the LCD if enabled → start maintenance goroutines → enter the receive loop. A missing settings file is normal.
 
-At startup, settings are loaded first. Explicitly supplied command-line flags take precedence over corresponding saved values. For example, saved channels and dwell time are applied only when the corresponding flags were not explicitly provided.
+## Flags
 
-The application saves the normalized selected interface, interface kind, channels, dwell time, filter configuration, and display preferences.
-
-## Command-line flags
-
-The following flags are declared in `internal/app/monitor_capture.go`.
-
-| Flag | Default | Description |
+| Flag | Default | Meaning |
 |---|---:|---|
-| `-iface` | empty | Capture interface. Empty allows saved preference or startup selector. |
-| `-mode` | `auto` | Interface kind filter: `auto`, `wifi`, or `ethernet`. |
-| `-channels` | `1,6,11` | Wi-Fi channel list for hopping. |
-| `-dwell` | `300ms` | Time spent on each Wi-Fi channel. |
-| `-out` | empty | Initial PCAPNG output path; empty uses the default capture directory and generated name. |
-| `-config` | `trufflerr.json` | JSON settings path. |
-| `-db` | `trufflerr.db` | SQLite index path. |
-| `-drop` | `ack,rts,cts,blockack,null` | Wi-Fi classic-BPF drop classes. |
-| `-minlen` | `24` | Minimum 802.11 portion length used by the Wi-Fi BPF filter; `0` disables this check. |
-| `-lcd` | `true` | Enable the Waveshare LCD interface when available. |
-| `-ring` | `true` | Use the TPACKET_V3 memory-mapped receive ring. |
-| `-max-file-mib` | `128` | Maximum PCAPNG segment size in MiB; `0` disables splitting. |
-| `-min-free-mib` | `256` | Minimum free disk space in MiB before capture pauses; `0` disables the guard. |
-| `-version` | `false` | Print version and exit. |
+| `-iface` | empty | Capture interface; empty uses the saved one or the selector |
+| `-mode` | `auto` | Only offer `wifi`, `ethernet`, or both |
+| `-channels` | `1,6,11` | Wi-Fi hop list |
+| `-dwell` | `300ms` | Time on each channel |
+| `-out` | empty | Initial PCAPNG path; empty means generated name in `pcapng/` |
+| `-config` | `trufflerr.json` | Settings file |
+| `-db` | `trufflerr.db` | SQLite index |
+| `-drop` | `ack,rts,cts,blockack,null` | Wi-Fi frame classes the kernel filter rejects |
+| `-minlen` | `24` | Minimum 802.11 length for the kernel filter; `0` disables |
+| `-lcd` | `true` | Drive the LCD HAT when present, otherwise run headless |
+| `-ring` | `true` | TPACKET_V3 ring instead of `recvfrom` |
+| `-max-file-mib` | `128` | PCAPNG segment size; `0` disables splitting |
+| `-min-free-mib` | `256` | Pause recording below this free space; `0` disables |
+| `-verbose` | on if stdout is a terminal | One console line per beacon |
+| `-version` | `false` | Print version and exit |
 
-### Filter tokens
-
-`-drop` accepts comma-separated tokens:
-
-- `ack`
-- `rts`
-- `cts`
-- `blockack` or `ba`
-- `null` or `nulldata`
-- `all`
-- `none`
-
-`-minlen` must be greater than or equal to zero. The filter is specific to Wi-Fi monitor-mode radiotap traffic; Ethernet capture is not filtered by this program.
+`-drop` tokens: `ack`, `rts`, `cts`, `blockack` (or `ba`), `null` (or `nulldata`), `all`, `none`. `-minlen` must be zero or more. The filter is Wi-Fi only.
 
 ## Saved settings
 
-`AppSettings` in `internal/app/settings.go` includes:
+`AppSettings` (`settings.go`) stores the interface and its kind, channels and dwell, the drop filter, brightness, theme, invert, rotation, the splash toggle, `live_monitor_disabled`, and a one-shot "skip the interface selector" marker used by restarts. Saved channels and dwell apply only if their flags were not given. Values are normalized on load (brightness is clamped to steps, rotation to 0/90/180/270, interface kind to a known value). The file is written atomically through a temporary file, and every change made from the LCD is saved through the controller's change callback.
 
-- interface name and interface type;
-- channel list and dwell time in milliseconds;
-- `FilterConfig`;
-- display brightness;
-- theme and color inversion;
-- screen rotation;
-- splash-screen setting;
-- a one-time interface-selector skip marker used during restart handoff.
+Old settings files keep working: absent keys take their defaults (live monitor on, splash on, full brightness).
 
-Missing settings files are not fatal; defaults are used. Invalid or unsupported appearance values are normalized/validated by the settings and theme helpers.
+## Choosing the interface
 
-Brightness and rotation are normalized before use. The settings tests cover defaults, round trips, migration-compatible behavior, and clamping.
-
-## Interface selection
-
-An explicit `-iface` bypasses the startup selector. Otherwise, Trufflerr can use a saved interface or present a selector. A USB Wi-Fi adapter is preferred when the selector needs a default recommendation, but USB is not mandatory.
-
-`-mode` filters the discovered interface list before selection. If the selected interface cannot be found in the filtered list, startup fails with the available interface names.
+An explicit `-iface` skips selection. Otherwise a saved interface is used or the selector appears on the LCD (or in the terminal when the LCD is off). A USB Wi-Fi adapter is the suggested default but not required. If the chosen name is missing from the filtered list, startup stops and prints the names that exist.
 
 ## Restarts
 
-`internal/app/restart.go` handles application and service restart requests. It detects whether the current process is running under the systemd service and chooses the appropriate restart strategy.
+`restart.go` knows whether the process runs under the systemd unit. Changing the interface from the menu writes the selector-skip marker and restarts the application (or service) so the new interface is opened cleanly; the marker is consumed once on the next start. **System → Restart** and KEY3 (double press) request a service restart.
 
-A one-time selector-skip marker is persisted for restart handoff so an intentional interface restart can reuse the selected interface without repeatedly prompting. The marker is consumed once at startup.
+## Runtime behaviour worth knowing
 
-The service unit is in `deploy/trufflerr.service`; install/uninstall scripts are in `deploy/`.
+- Trufflerr starts idle and records only after the operator confirms.
+- With the LCD disabled the same process runs headless and logs to stdout/journal.
+- Filters, channels and dwell can be changed live; the interface cannot, which is why it restarts.

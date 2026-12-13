@@ -1,130 +1,58 @@
 # Capture Pipeline
 
-## Interface discovery
+How a frame gets from the radio or the wire into Trufflerr.
 
-`internal/app/iface_setup.go` discovers capture interfaces under `/sys/class/net`.
+## Choosing an interface
 
-### Wi-Fi
+`iface_setup.go` scans `/sys/class/net`:
 
-An interface is treated as wireless when its sysfs directory contains `phy80211`. The discovery code records:
+- **Wi-Fi**: an interface with a `phy80211` directory. Trufflerr records its driver and whether it hangs off USB, and prefers a USB adapter as the default suggestion (not a requirement).
+- **Ethernet**: everything else whose sysfs `type` is `1` (`ARPHRD_ETHER`), excluding loopback. Bridges, VLAN interfaces, veth pairs and USB NICs therefore qualify.
 
-- interface name;
-- best-effort driver name, resolved through the device driver's sysfs symlink;
-- whether the device is attached through USB;
-- interface kind (`wifi`).
+`-iface` skips the selector; otherwise the saved interface is reused or the LCD/terminal selector asks. `-mode` narrows the candidates to `wifi` or `ethernet`.
 
-USB status is used as a selection preference, not as a requirement. The code sorts discovered interfaces by name.
+## Monitor mode
 
-### Ethernet
+For Wi-Fi, `setMonitorMode()` runs `ip` and `iw` to put the adapter into monitor mode, so the change is visible with ordinary tools. Ethernet is not reconfigured; Trufflerr asks the kernel for promiscuous membership on its own socket, which disappears when the socket closes and leaves the interface flags untouched.
 
-Ethernet discovery excludes:
+## The packet socket
 
-- loopback (`lo`);
-- interfaces already identified as Wi-Fi;
-- interfaces whose sysfs `type` is not `ARPHRD_ETHER` (value `1`).
-
-Bridges, VLAN interfaces, veth pairs, and USB Ethernet interfaces can therefore be valid capture targets when they expose Ethernet link type.
-
-### Monitor mode
-
-Only Wi-Fi interfaces are passed through monitor-mode setup. `setMonitorMode()` uses standard Linux command-line tools (`ip` and `iw`). This makes mode changes visible through normal system utilities and avoids a direct nl80211 implementation.
-
-Ethernet interfaces are not switched to monitor mode. The application requests socket-level promiscuous membership for Ethernet capture; the interface must still be operational and the network topology must deliver the traffic of interest.
-
-## Packet socket
-
-`Run()` opens a raw packet socket using:
-
-- address family: `AF_PACKET`;
-- socket type: `SOCK_RAW`;
-- initial protocol: `0`.
-
-After the optional Wi-Fi BPF program is attached, the socket is bound to the selected interface with `ETH_P_ALL`. This requests all link-layer protocols on that interface.
-
-For Ethernet, the application requests promiscuous packet-socket membership. Promiscuous mode does not bypass switched-network forwarding: traffic exchanged only between other switch ports generally requires a configured mirror/SPAN port or a network TAP to reach the capture interface.
+`Run()` opens `AF_PACKET`/`SOCK_RAW` with protocol 0, attaches the Wi-Fi filter, and only then binds with `ETH_P_ALL`. Because the socket receives nothing before `bind()`, no unfiltered frame can slip in ahead of the filter.
 
 ## Receive paths
 
-### TPACKET_V3 ring (default)
+**TPACKET_V3 ring (default).** `ring.go` configures a memory-mapped ring and `ring.NextFrame()` walks blocks and packets. Every block status, packet offset and length is validated before a slice is returned; inconsistent metadata is counted as *malformed* rather than trusted. Blocks are handed back to the kernel after use. This removes the per-packet syscall that would otherwise dominate on an ARMv6 core.
 
-`internal/app/ring.go` configures `PACKET_VERSION` as `TPACKET_V3`, allocates a packet ring, and memory-maps the ring into the process. The receive loop calls `ring.NextFrame()` to obtain the next packet.
+**`recvfrom` fallback (`-ring=0`).** A 64 KiB buffer and one syscall per frame, feeding the same handlers. It exists to separate ring problems from decoder problems. Trufflerr does not switch to it automatically; a ring setup failure stops startup with a hint to use `-ring=0`.
 
-The ring reader tracks the current block, packet offset, and number of packets remaining in the current block. It advances through ready blocks, validates packet offsets and lengths, and retires blocks back to the kernel after consumption.
+## Channel hopping
 
-This path reduces per-packet syscall overhead compared with a `recvfrom` call for every frame. It is the default because the target platform can have constrained CPU resources.
+For Wi-Fi the controller runs `hopLoop()`, calling `iw` to move through the channel list every dwell period (defaults: channels `1,6,11`, `300ms`). The list and dwell come from flags or saved settings and can be edited from **Capture → Source**. The hopper's last channel is only a fallback label: each frame's real channel comes from its radiotap header.
 
-If ring setup fails, startup reports that `-ring=0` can be used to select the fallback path. The current implementation does not silently switch paths after a ring setup failure.
+## Kernel filter (Wi-Fi only)
 
-### recvfrom fallback
+`bpf_filter.go` assembles a classic BPF program in Go and attaches it with `SO_ATTACH_FILTER`. It
 
-With `-ring=0`, the application allocates a 65,536-byte buffer and repeatedly calls `unix.Recvfrom`. Each received slice is passed to the same Wi-Fi or Ethernet handler used by the ring path.
+1. checks the radiotap version and reads the little-endian header length byte by byte (classic BPF loads are big-endian);
+2. checks the 802.11 part is at least `-minlen` bytes (default 24);
+3. inspects the Frame Control byte and rejects the chosen classes: ACK, RTS, CTS, Block-Ack, Block-Ack-Request, Null Data, QoS Null (`-drop`, default `ack,rts,cts,blockack,null`);
+4. accepts everything else at the configured snap length.
 
-This path is useful for isolating ring-specific problems. It is not the default.
+A socket filter can be replaced while attached, so **Capture → Drop filters** applies instantly without restarting. The program assumes radiotap + 802.11 and is never attached to Ethernet.
 
-## Wi-Fi channel hopping
+## Decoding at the handler
 
-For Wi-Fi capture, the controller starts `hopLoop()` in a background goroutine. It cycles through the configured channel list and invokes `iw` to set the interface channel, waiting for the configured dwell duration between channel changes.
+The Wi-Fi handler reads RSSI and the channel frequency from the radiotap header (honouring each field's own alignment), then decodes the 802.11 frame. The Ethernet handler decodes Ethernet II, VLAN stacks, ARP, IPv4/IPv6 (with extension headers), TCP/UDP, EAPOL, LLDP, PPPoE and MPLS. Optional radiotap fields that are missing are normal, not errors. See [Packet Processing](Packet-Processing).
 
-The default channel list is `1,6,11`, and the default dwell time is `300ms`. The actual usable channels and bands depend on the adapter, driver, regulatory domain, and supplied channel list.
+## Recording versus listening
 
-Ethernet capture does not run the channel hopper.
+The socket is read continuously. **Start** opens a PCAPNG file and sets the running flag; **Save** closes it. While no file is open, *live monitor* (default on) still feeds the in-memory views; see [Capture Analysis](Capture-Analysis).
 
-Channel hopping is time-sliced observation: the radio is not listening on every channel simultaneously. Frames transmitted on other channels while the adapter is elsewhere are not received.
-
-## Kernel classic BPF
-
-`internal/app/bpf_filter.go` assembles a classic BPF program and attaches it to the packet socket with `SO_ATTACH_FILTER`.
-
-The filter operates on radiotap-prefixed monitor-mode frames. It:
-
-1. checks the radiotap version;
-2. reads and validates the radiotap header length;
-3. verifies the 802.11 portion is long enough for configured minimum-length handling;
-4. examines the first 802.11 Frame Control byte;
-5. rejects selected frame subtypes;
-6. accepts remaining frames with the configured snap length.
-
-The radiotap length is a little-endian 16-bit field. Because classic BPF load operations are big-endian, the implementation reconstructs the value byte by byte before using it as an indirect offset.
-
-The configurable drop classes include ACK, RTS, CTS, Block-Ack, Block-Ack-Request, Null Data, and QoS Null. `-minlen` controls the minimum 802.11 portion length. The default configuration drops the listed control/keepalive classes and uses a 24-byte minimum.
-
-The filter is not attached to Ethernet capture. Its assumptions about radiotap and 802.11 headers do not apply to ordinary Ethernet frames.
-
-A socket-level filter can be replaced while attached, which allows the controller to update filter settings without restarting capture.
-
-## Wi-Fi frame parsing
-
-The Wi-Fi handler parses radiotap metadata before decoding the 802.11 frame. Radiotap fields have alignment requirements relative to the beginning of the radiotap header. The parser uses field-specific natural alignment rather than assuming a fixed alignment cap.
-
-The handler extracts metadata such as:
-
-- radiotap header length;
-- received signal strength when present;
-- channel information when present;
-- 802.11 frame type/subtype and addresses;
-- SSID information from relevant management frames.
-
-The decoder is intentionally conservative. Missing optional radiotap fields should not be treated as malformed packet data.
-
-## Ethernet frame parsing
-
-The Ethernet handler preserves the complete received frame and performs best-effort classification of supported protocols. The decoder handles Ethernet II, VLAN tags, ARP, IPv4, IPv6, TCP, UDP, EAPOL, LLDP, PPPoE, and selected control protocols.
-
-Ethernet decoding includes IPv6 extension-header traversal and Neighbor Discovery-related parsing. DNS and DHCP details are decoded by protocol-specific helpers.
-
-## Capture start and stop
-
-The socket receive loop is active independently of recording state. Trufflerr starts idle. The operator explicitly starts capture from the LCD menu or the supported key action.
-
-When capture is stopped, packets may still be decoded for live UI and network-intelligence features, but they are not appended to the active PCAPNG recording.
-
-## PCAPNG link types
-
-The writer chooses a link type based on the selected interface:
-
-| Capture source | PCAPNG link type |
+| Source | PCAPNG link type |
 |---|---|
-| Wi-Fi monitor mode | `LINKTYPE_IEEE802_11_RADIOTAP` (`127`) |
-| Ethernet | `LINKTYPE_ETHERNET` (`1`) |
+| Wi-Fi monitor mode | 127 (`LINKTYPE_IEEE802_11_RADIOTAP`) |
+| Ethernet | 1 (`LINKTYPE_ETHERNET`) |
 
-The link type is written in the Interface Description Block. It tells offline analyzers how to interpret the packet bytes.
+## What Trufflerr can see
+
+Only what its socket receives: on Wi-Fi, the frames on the channel the radio is currently on (hopping is time-sliced); on Ethernet, the traffic the port is delivered, so other hosts' unicast on a switch requires a mirror port or TAP.

@@ -11,6 +11,7 @@
 
 **Network analysis**
 - [[Network Intelligence]]
+- [[Capture Analysis]]
 - [[Storage and Data Model]]
 
 **Application and hardware**

@@ -1,97 +1,48 @@
-# Packet Processing and Network Intelligence
+# Packet Processing
 
-## Two levels of analysis
+Between the raw frame and anything you see on screen sits `PacketInfo`, a compact best-effort decode produced once per frame.
 
-Trufflerr keeps packet-level analysis separate from higher-level network intelligence.
+## PacketInfo
 
-### Packet ledger
+Defined in `packet_info.go`. Besides timestamp, length, RSSI and channel it carries:
 
-`internal/app/packet_info.go` decodes each captured frame into a `PacketInfo` record. The record includes fields such as:
+- **Link layer**: frame description (`MGMT BEACON`, `DATA/ENC`, `ETH VLAN`...), source/destination MAC, VLAN ID.
+- **Network and transport**: IPs, ports, transport protocol, TCP flags.
+- **Protocol fields**: DNS (ID, domain, type, response code, answers), DHCPv4 (message, client MAC/IP, requested IP, server, hostname, lease), DHCPv6 (message, DUIDs, client MAC, hostname, address, transaction), ICMPv6 and neighbor-discovery targets, ARP operation and addresses.
+- **Preview**: the first bytes in hex and ASCII for the packet-detail screen.
 
-- capture timestamp;
-- frame length;
-- RSSI and channel when available;
-- frame/protocol classification;
-- source and destination addresses;
-- ports and selected decoded fields;
-- VLAN information where applicable.
+`protocol` is the single label used by filters and statistics (`TCP`, `DNS`, `ARP`, `EAPOL`, `ENCRYPTED`...). Frames that cannot be decoded keep a generic label; they are never discarded.
 
-The live packet ledger maintains protocol counters, latest packet information, and a bounded recent history for the on-device analyzer. It is intended for responsive UI views, not as a durable packet database.
+## Where decoding lives
 
-### Network intelligence
+| Layer | File |
+|---|---|
+| Radiotap, 802.11 management/data, Ethernet, IP, transport, ARP, ICMPv6, DHCPv6 | `packet_info.go` |
+| DNS and DHCPv4 payloads | `protocol_decode.go` |
+| EAPOL key-message observation | `eapol.go` |
+| Beacon and probe parsing, RSN/WPA elements, AP table | `wifi_inventory.go` |
 
-`internal/app/network_intel.go` maintains derived state about observed devices and network activity. It consumes decoded observations and maintains live structures for:
+Every decoder checks lengths before reading. Wi-Fi data frames whose protected bit is set are labelled `ENCRYPTED`; Trufflerr never decrypts traffic.
 
-- devices;
-- DHCP leases;
-- DNS queries and responses;
-- ARP observations;
-- IPv6 observations;
-- TCP/UDP conversations.
+## The packet ledger
 
-The live structures are periodically flushed to the storage package. The UI reads these records through the network view helpers in `network_ui.go`.
+`livePacketLedger` feeds the **Analyzer** menu. It keeps a counter and a latest packet for each protocol filter (`ALL`, `TCP`, `UDP`, `DNS`, `HTTP`, `ICMP`, `ICMPv6`, `ARP`, `EAPOL`, `LLDP`, `DHCP`, `DHCPv6`, `NTP`) and a history of the last 32 packets. It is reset when a new capture starts, so the Analyzer always describes the current session of recording or listening.
 
-## Device observations
+## Fan-out
 
-A device can be identified by its MAC address. Observations can update:
+After decoding, one `PacketInfo` is offered to several consumers, each with its own purpose and bounds:
 
-- vendor (from the local OUI database);
-- last observed IP address;
-- hostname when learned from supported protocol messages;
-- interface on which it was observed;
-- first-seen and last-seen timestamps;
-- sighting count.
+| Consumer | Feeds | Persistent? |
+|---|---|---|
+| Packet ledger | Analyzer: protocol filter, latest packet, packet list | No |
+| Session statistics | Analyzer → Session stats | No |
+| Wi-Fi inventory | Network → Wi-Fi APs and the Wi-Fi overview | No |
+| Network intelligence | Devices, DHCP, DNS, ARP, IPv6, Connections | Yes (SQLite), recording only |
 
-Device records are bounded in live memory. When records are evicted from live state, the application persists the relevant accumulated information.
+## EAPOL observation
 
-MAC vendor lookup is best-effort. Locally administered MAC addresses are distinguished by the OUI helper; not every MAC address maps to a public vendor prefix.
+`eapol.go` parses EAPOL-Key frames and tracks the four-way handshake sequence for each access point and station pair: message number, replay counter, nonce, and whether a MIC is present. The SSID is attached when a beacon for that BSSID has been seen. It is purely observational; Trufflerr does not transmit or authenticate.
 
-## DHCP
+## Extending the decoders
 
-DHCPv4 and DHCPv6 decoders extract relevant lease and identity fields. The DHCP lease record includes client MAC/IP, requested IP, server IP, hostname, message type, lease duration, interface, and observation timestamps where available.
-
-A DHCP-assigned address can update the associated device record even when the DHCP message does not provide a hostname.
-
-The parser validates packet bounds and option lengths before reading values. Malformed or truncated options should not be assumed to provide reliable identity information.
-
-## DNS correlation
-
-DNS queries and responses are tracked separately and correlated using a pending-query index. The correlation key includes query identity information such as the DNS transaction ID, client/server context, domain, and query type.
-
-A completed response can add answer data and response status to the corresponding query record. Pending entries are pruned to prevent unbounded growth when responses are absent.
-
-DNS over UDP and DNS over TCP are recognized by the protocol logic. The packet decoder also accounts for mDNS responses that may not contain a conventional question section.
-
-## ARP
-
-ARP observations record the IP-to-MAC mapping and can track changes to a previously observed mapping. A changed mapping is represented as a conflict/change observation in the ARP record model.
-
-ARP data is an observation of what appeared on the capture interface. It is not proof of malicious activity: legitimate address changes, failover, proxy ARP, virtualized networks, and duplicate-address configuration can all produce changes.
-
-## IPv6 Neighbor Discovery
-
-The IPv6 decoder recognizes selected Neighbor Discovery messages and link-layer address options. It also handles DHCPv6 records and extracts client identity/address information from supported option structures.
-
-The live IPv6 record contains the observation kind, address, MAC, detail, interface, count, and first/last-seen timestamps.
-
-## Conversations
-
-`observeConversation()` groups transport traffic into endpoint pairs and tracks directional packet and byte totals. Conversation records retain protocol, endpoints, interface, packets in both directions, bytes in both directions, and timestamps.
-
-TCP state tracking is direction-aware. The implementation requires the reverse direction of the handshake to be observed before treating the connection as established; a one-way SYN alone is not sufficient.
-
-Conversations are bounded in live memory. Evicted conversation deltas are persisted so that live state remains manageable.
-
-## EAPOL handshake observations
-
-`internal/app/eapol.go` parses EAPOL-Key traffic and tracks the four-way handshake message sequence for a BSSID/station pair. It records message number, replay counter, nonce, MIC presence, and MIC bytes for recognized messages.
-
-SSID information is associated opportunistically when a beacon for the BSSID has been observed. The code tracks whether a state has already produced its notification to avoid repeated output.
-
-This is passive protocol observation. It does not transmit authentication frames or attempt to authenticate to an access point.
-
-## What the analyzers do not do
-
-Decoded protocol labels and network records are best-effort summaries. They do not modify the PCAPNG data. Unsupported protocols remain available in the raw capture even if the LCD does not provide a specialized decoder for them.
-
-A missing field in the UI does not necessarily mean the field was absent on the wire; it may be unavailable because the relevant packet was truncated, the decoder does not implement that option, or the capture interface did not observe the corresponding exchange.
+New protocol labels belong at the narrowest layer that can decode them: framing in `packet_info.go`, DNS/DHCP payloads in `protocol_decode.go`, cross-packet state in `network_intel.go`, persistence in `storage`. See the [Testing and Extension Guide](Testing-and-Extension-Guide).

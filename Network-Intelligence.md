@@ -1,46 +1,52 @@
 # Network Intelligence
 
-Trufflerr v0.0.0.4 adds passive network summaries alongside the original Wi-Fi and Ethernet packet capture. Open **Network** from the LCD menu. Its views are grouped into **Overview**, **Devices**, **IP & Ethernet** (DHCP, DNS, and ARP), **Traffic** (Connections), and **Radio**. The interface filter applies to the device, DHCP, DNS, ARP, and Connections lists; it does not change the capture interface or remove packets from PCAPNG.
+Network intelligence turns individual packets into *things that persist*: devices, leases, DNS lookups, ARP mappings, IPv6 neighbours and connections. It is fed while recording and stored in SQLite, so the history survives restarts. Open **Network** on the LCD.
+
+```text
+Network
+├── Interface filter    scope every list below to one interface
+├── Overview            Wi-Fi: access point summary · Ethernet: last packet
+├── Wi-Fi APs           live access point survey (see Capture Analysis)
+├── Devices             one row per MAC
+├── IP Protocols
+│   ├── DHCP
+│   ├── DNS
+│   ├── ARP
+│   └── IPv6
+└── Connections         TCP/UDP conversations
+```
+
+The interface filter only changes what is listed; it does not touch capture or PCAPNG. Each list shows at most 100 rows, and folder counts use the same cap (`100+`).
 
 ## Devices
 
-The Device Explorer combines MAC/IP observations from visible Wi-Fi and Ethernet frames. To keep the LCD list readable, each row displays only the MAC address. Select a row to open its details. A device record can include:
-
-- MAC address and last observed IP address.
-- Vendor name from the embedded OUI table.
-- Hostname learned from DHCPv4 when available.
-- Interface, sighting count, and first/last seen timestamps.
-
-Devices first observed in the current capture session show a `NEW` status in their details for one minute, even when the device has older history in SQLite. The OUI table is based on MA-L (24-bit) assignments from the Wireshark `manuf` data. Locally administered and randomized MAC addresses intentionally do not resolve to a vendor.
+A device is keyed by MAC address and merges what Wi-Fi and Ethernet frames reveal: last IP, vendor from the embedded OUI table (MA-L, from Wireshark's `manuf`), hostname learned from DHCP, interface, sighting count and first/last seen. Rows show only the MAC to keep the list readable; open a row for details. A device first observed in the current session shows `NEW` for one minute even if it has older history. Randomized and locally administered MACs deliberately have no vendor.
 
 ## DHCP
 
-The DHCP view decodes DHCPv4 message types and common options, including client hardware address, assigned/current address, requested address as a separate field, server identifier, hostname, and lease duration. It is a passive view of messages observed on the selected interface; it is not a DHCP server and does not request or renew leases. DHCPv6 is not decoded in this release.
+DHCPv4 messages are decoded into type, client hardware address, assigned and requested address (kept separate), server identifier, hostname and lease time. DHCPv6 messages contribute client identity and addresses through the **IPv6** view. A DHCP-assigned address updates the device record even without a hostname.
 
 ## DNS
 
-The DNS view parses visible DNS messages on UDP ports 53, 5353 (mDNS), and 5355 (LLMNR), plus complete length-prefixed DNS messages available in TCP port 53 segments. It displays the client, server, queried domain, query type, response code, visible A/AAAA/CNAME/PTR/SRV/TXT answers, and response time when a matching request and response are both observed. mDNS answer-only announcements with no question section are also listed when an answer record is present.
-
-DNS-over-HTTPS, DNS-over-TLS, and other encrypted DNS traffic are not decoded. DNS-over-TCP stream reassembly is not implemented, so a DNS message split across multiple TCP segments may not be parsed. Queries and responses can appear separately when one side was not captured, the capture began mid-transaction, or the response arrived after the in-memory correlation window.
+Queries and responses on UDP 53, mDNS 5353 and LLMNR 5355, plus whole DNS messages in TCP 53 segments, are matched through a pending-query index keyed by interface, client, server, transaction ID, domain and type. A matched pair yields answers (A, AAAA, CNAME, PTR, SRV, TXT), response code and response time. Unanswered entries are pruned; answer-only mDNS announcements are listed too. Encrypted DNS is not visible and DNS-over-TCP is not reassembled across segments.
 
 ## ARP
 
-The ARP view records observed IPv4-to-MAC sender mappings. If the MAC associated with an IP changes on the same interface, the entry is marked `MAC CHANGED` and the previous MAC is shown. Address changes can be legitimate (for example, DHCP reassignment, proxy ARP, or roaming); the indicator is an observation, not an intrusion verdict.
+Sender IP-to-MAC mappings are stored per interface. When the MAC for an IP changes, the entry shows `MAC CHANGED` with the previous MAC. That is an observation: DHCP reassignment, failover and proxy ARP produce the same pattern.
+
+## IPv6
+
+Neighbor Discovery messages and their link-layer address options, plus DHCPv6 identities, are recorded as observations with kind, address, MAC, detail, interface, count and first/last seen.
 
 ## Connections
 
-The Connections view groups visible TCP and UDP packets by protocol, endpoint pair, and interface. It shows packets and captured bytes in both directions and keeps aggregate observations in SQLite across application restarts.
+TCP and UDP packets are grouped by protocol, endpoint pair and interface, with packets and bytes in each direction. TCP labels (`SYN`, `SYN-ACK`, `EST`, `FIN`, `RST`, `ACTIVE`) are direction-aware inferences from flags: a connection is `EST` only after the reverse direction of the handshake was seen. This is not a full TCP state machine or stream reassembly. Evicted live conversations are written to SQLite as deltas so totals survive.
 
-TCP state labels (`SYN`, `SYN-ACK`, `EST`, `FIN`, `RST`, or `ACTIVE`) are best-effort inferences from packet flags. They are not a complete TCP state machine, retransmission analyzer, or TCP stream reassembly feature. Counters represent frames observed by Trufflerr, not necessarily every packet exchanged between the two endpoints.
+## Retention
 
-## History retention
+Devices, DHCP, DNS, ARP, IPv6 and conversation tables are pruned to the latest 5,000 rows per category. PCAPNG files are never pruned by this process.
 
-The searchable device, DHCP, DNS, ARP, and conversation tables are periodically pruned to the latest 5,000 records per category. This keeps the SQLite metadata index bounded on long-running devices. The original PCAPNG captures are not pruned or modified by this process.
+## How it relates to the rest
 
-## Capture and visibility limits
-
-- Raw captured frames are written to PCAPNG before protocol parsing. Network analysis does not filter or modify the capture file.
-- Wi-Fi monitor-mode visibility depends on the adapter, driver, channel, and whether traffic is encrypted. Trufflerr does not decrypt protected Wi-Fi payloads.
-- Ethernet promiscuous mode does not bypass a switch. Use an authorized SPAN/mirror port or network TAP to observe other hosts' switched unicast traffic.
-- Only interfaces and packets visible to the selected capture socket can contribute observations.
-- The network views are passive. Trufflerr does not perform active scanning, ARP spoofing, DHCP interference, packet injection, or connection probes.
+- Network intelligence is **recording-only**; the idle views (Session stats, Wi-Fi APs) are separate in-memory structures described in [Capture Analysis](Capture-Analysis).
+- Storage details are in [Storage and Data Model](Storage-and-Data-Model).

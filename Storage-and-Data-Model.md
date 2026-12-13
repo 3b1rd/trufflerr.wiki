@@ -1,90 +1,50 @@
 # Storage and Data Model
 
-## Storage layout
+Trufflerr keeps three kinds of data, each with a different job:
 
-The storage package defines the application data directories and ensures they exist during startup.
+| Kind | Where | Purpose |
+|---|---|---|
+| Raw frames | `pcapng/*.pcapng` | The record. Opened in any PCAPNG tool. |
+| Derived history | `trufflerr.db` (SQLite) | Devices, leases, DNS, ARP, IPv6, conversations, AP sightings |
+| Preferences | `trufflerr.json` | Interface, channels, filters, appearance, live monitor |
 
-| Location | Purpose |
-|---|---|
-| `pcapng/` | Raw PCAPNG capture files |
-| `by-vendor/` | Vendor-oriented indexes referencing capture files |
-| `trufflerr.db` | SQLite database for indexed network history |
-| `trufflerr.json` | User preferences and capture configuration |
+Also: `pcapng/exports/` (exported captures and reports) and `by-vendor/` (per-vendor `.conf` indexes pointing at capture files). Paths are defined in `internal/storage`; `-config` and `-db` override the last two.
 
-The actual paths are defined in `internal/storage`. Command-line flags can override the JSON settings and SQLite database paths.
+## The PCAPNG writer
 
-## PCAPNG writer
+`pcapng.go` is a small hand-written writer with no packet-capture dependency. It emits a Section Header Block, one Interface Description Block carrying the link type, and an Enhanced Packet Block per frame, with microsecond timestamps. Writing a packet does not allocate: the header and padding use a scratch buffer inside the writer. Files are created exclusively (never overwritten), `Flush()` also syncs to disk, and `Close()` flushes and closes.
 
-`internal/app/pcapng.go` implements a focused PCAPNG writer without requiring a packet-capture library.
-
-The writer emits:
-
-- a Section Header Block (SHB);
-- an Interface Description Block (IDB);
-- Enhanced Packet Blocks for captured packets.
-
-The IDB carries the link type selected for the capture source. The writer supports Ethernet and IEEE 802.11 with radiotap.
-
-The writer wraps the file in a buffered writer and tracks the output size. `Flush()` makes buffered bytes visible to the operating system, while `Close()` flushes and closes the underlying file.
-
-The file is created exclusively rather than overwritten. Capture filename generation sanitizes the interface name and uses a compact timestamp plus suffix handling to avoid collisions.
+`pcapng_reader.go` is the matching reader used for file summaries and reports; it also reads foreign files (big-endian, nanosecond timestamps, several sections).
 
 ## Capture file lifecycle
 
-`internal/app/capture_file.go` serializes access to the active writer with `frameMu`.
+`capture_file.go` serializes the active writer behind `frameMu`:
 
-The lifecycle includes:
-
-1. selecting a new output path;
-2. opening a writer with the appropriate link type;
-3. writing packets while capture is running;
-4. periodically flushing buffered output;
-5. rotating the file when its configured maximum size is reached;
-6. closing the current file when capture is saved/stopped or the application exits.
-
-The maximum file size is configured with `-max-file-mib`. A value of `0` disables size-based splitting. When the current segment reaches the configured limit, the writer closes it and creates a new segment in the same directory.
-
-The capture filename includes the active interface. Interface names are sanitized before being used as filename components.
+1. choose a name: interface (sanitized), compact timestamp, collision suffix;
+2. open the writer with the right link type;
+3. append frames while recording;
+4. flush every second from the maintenance ticker;
+5. rotate to a new segment when `-max-file-mib` would be exceeded (`0` disables splitting);
+6. close on Save, on rotation, or on shutdown, after which vendor indexes are flushed so final sizes are recorded.
 
 ## Disk-space guard
 
-The minimum free-space threshold is configured with `-min-free-mib`. A value of `0` disables the guard.
-
-`internal/app/diagnostics.go` periodically checks available bytes with `statfs`. When free space drops below the configured threshold, capture is paused. The packet receiver can continue operating for live analysis, but the application prevents additional capture writes until storage is available again.
-
-This condition is distinct from a PCAPNG write failure. The diagnostics state records low storage separately from write errors.
+`diagnostics.go` samples free space with `statfs` every two seconds. If it drops below `-min-free-mib` (`0` disables), recording pauses and `StorageLow` is set; listening continues. The operator restarts recording once space is back. This is tracked separately from write errors.
 
 ## SQLite index
 
-`internal/storage/dbindex.go` opens the SQLite database using `modernc.org/sqlite`. The connection pool is constrained to one connection because SQLite permits only one writer at a time and the application does not configure a multi-connection busy-retry strategy.
+`dbindex.go` uses the pure-Go `modernc.org/sqlite` driver with a single connection, since SQLite allows one writer and Trufflerr has no busy-retry strategy. `migrateIndexDB()` adds missing columns with explicit checks, so upgrades keep old databases. RSSI/device samples are throttled so repeated sightings do not hammer the disk.
 
-The database schema is migrated by `migrateIndexDB()`. Existing tables receive missing columns through explicit column checks and `ALTER TABLE` operations.
+`network_records.go` defines `DeviceRecord`, `DHCPLeaseRecord`, `DNSRecord`, `ARPRecord`, `IPv6ObservationRecord` and `ConversationRecord`, each with interface attribution and timestamps, plus bounded list queries and pruning (5,000 rows per category).
 
-The index database stores summarized sightings and historical indexes. It is not the packet archive: raw frames belong in PCAPNG files.
+## Vendor lookup and index
 
-## Network history records
+`oui.go` embeds the OUI table and resolves a MAC to a vendor, detecting locally administered addresses and sanitizing names for use as file names. `storage.go` keeps, per vendor, the list of capture files where that vendor was sighted; bookkeeping resets when a new file begins, and deleting a capture removes it from those indexes.
 
-`internal/storage/network_records.go` defines record types and persistence methods for:
+## Shutdown
 
-- `DeviceRecord`;
-- `DHCPLeaseRecord`;
-- `DNSRecord`;
-- `ARPRecord`;
-- `IPv6ObservationRecord`;
-- `ConversationRecord`.
+On SIGINT or SIGTERM the runtime stops maintenance, stops recording, closes the PCAPNG file, flushes vendor indexes and closes SQLite. A forced kill can lose the last second of buffered frames and final index sizes, so prefer `systemctl stop` or Ctrl+C.
 
-The records carry interface attribution and timestamps where applicable. List methods expose bounded query results to the application UI.
+## What is *not* stored
 
-The storage layer also provides pruning and sampling controls. Device/RSSI sampling avoids writing every repeated observation to SQLite, while history pruning bounds the amount of retained data.
-
-## Vendor index
-
-`internal/storage/oui.go` provides MAC-address vendor lookup using the embedded OUI data. The helper also identifies locally administered MAC addresses and sanitizes vendor names for safe filesystem use.
-
-`internal/storage/storage.go` maintains per-vendor indexes associated with capture files. Vendor bookkeeping is reset when a new capture file begins. The index is flushed after the capture file is closed so the final file size can be recorded accurately.
-
-## Durability and shutdown
-
-The runtime periodically flushes the PCAPNG writer and network-intelligence state. On SIGINT or SIGTERM, the shutdown handler stops maintenance, stops capture, closes the active PCAPNG file, flushes vendor indexes, closes SQLite, and then exits.
-
-A clean shutdown is important because buffered capture data and per-vendor file metadata are finalized during close/flush operations.
+Live monitor and the Session/Wi-Fi views are memory-only. Reports are written only when you choose **Export report** (see [Capture Analysis](Capture-Analysis)).

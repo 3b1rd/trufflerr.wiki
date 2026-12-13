@@ -1,74 +1,49 @@
-# Controller, UI, and Hardware
+# Controller, UI and Hardware
 
-## Controller responsibilities
+## The controller
 
-`internal/app/control.go` defines `Controller`, the stateful boundary between the UI and capture runtime.
+`Controller` (`control.go`) is the boundary between the menu and the capture runtime. It owns the selected interface, running state, filter configuration, channel presets and dwell, capture file actions, appearance (theme, invert, rotation, brightness, splash), and the live-monitor switch. Setters notify the runtime so changes are saved. The UI calls these methods and never touches the socket or file state directly.
 
-The controller owns or coordinates:
+## Menu map
 
-- current interface and interface kind;
-- capture running/stopped state;
-- socket attachment and whether the live Wi-Fi filter can be changed;
-- active filter configuration;
-- channel list, channel presets, and dwell duration;
-- capture file status and save/new-file actions;
-- theme, color inversion, display rotation, splash setting, and brightness;
-- callbacks for settings changes and application/service restarts.
+```text
+Capture        Start / Pause · Save Capture · Packets · Started
+               Source (Interface, Channels, Dwell) · Drop filters · Live monitor
+Analyzer       Protocol · Matched · Latest Packet · Packet List · Session stats
+Network        Interface filter · Overview · Wi-Fi APs · Devices
+               IP Protocols (DHCP, DNS, ARP, IPv6) · Connections
+Files          PCAP files (per file: Analysis, Size, Modified, Report, Export report)
+               Last capture (Export Last, Delete Last) · Disk used · Free disk
+Diagnostics    capture, packet-socket, ring and storage health
+Display        Brightness · Color · Invert colors · Rotation · Startup splash
+System         Restart · Exit · Power off
+```
 
-The UI does not directly own packet-socket lifecycle. It invokes controller operations, and the controller updates state and notifies the application through callbacks.
+Each setting or readout lives in exactly one place; a test (`TestMenuLayoutGroupsEachFeatureOnce`) enforces that.
 
-## UI structure
+## How the menu works
 
-`internal/app/ui.go` builds a menu-driven interface from menu pages and menu items. The menu model is navigated with the hardware buttons and joystick. The UI includes views for:
+`ui.go` models a menu as `menuItem` rows: an icon, a label, an optional live `value()` function, an action, and children. Folders can build their children on open (`childrenFn`), which is how dynamic lists such as devices, access points and reports are produced. Adjustable rows change value with left/right. Destructive actions use `confirmItem`, which needs OK pressed twice within three seconds.
 
-- capture controls and status;
-- source/interface selection;
-- analyzer and protocol filters;
-- packet list and packet details;
-- network overview and network-intelligence folders;
-- PCAPNG files and export/clear actions;
-- diagnostics;
-- display and system settings.
+- Live values (`Packets`, `Free disk`, analysis progress) are re-read on every redraw.
+- Lists built on open (Session stats, Wi-Fi APs, report sections) show a snapshot; step back and re-enter to refresh.
+- Heavy work never runs while drawing: file reports use a background job and the row shows `NN%`, then `READY`.
 
-The UI code separates menu construction, navigation, actions, and rendering. Rendering uses the project canvas abstraction rather than a full desktop/windowing toolkit.
+`insight_ui.go` holds the analysis menus; `network_ui.go` the network lists.
 
 ## Rendering
 
-`internal/app/gfx.go` provides a small RGB565 canvas with primitives for clearing, rectangles, text, icons, and framebuffer rotation.
+`gfx.go` is a small RGB565 canvas (clear, rectangles, text, icons, framebuffer rotation). Text uses an embedded Unifont-based font (`font_unifont.go`, produced with `tools/genfont.py`), icons are in `icons.go`, palettes in `theme.go`. Text is clipped to the row width at draw time (`fitRow`, `clipText`), so long SSIDs or file names never overflow.
 
-The font data is embedded in `font_unifont.go`, and icons are defined in `icons.go`. The renderer is designed for a small low-resolution LCD and uses compact text layout and clipping helpers.
+## Hardware
 
-The palette and appearance logic are in `theme.go`. Rotation and inversion settings are applied through the controller and persisted.
+Target: Raspberry Pi with the Waveshare 1.3-inch LCD HAT.
 
-## LCD and SPI
+| Part | File | Notes |
+|---|---|---|
+| LCD | `lcd.go` | Opens SPI, initializes the panel, transfers the framebuffer, applies rotation |
+| Buttons and joystick | `gpio.go`, `buttons.go` | GPIO character-device ioctls; joystick repeat follows the logical orientation (`buttonForRotation`, `rotateButton`) |
+| Backlight | `backlight_pwm.go` | PWM sysfs channel from the `pwm-gpio` overlay; `deploy/configure-backlight-pwm.sh` sets the overlay up |
+| Splash | `splash.go` | Startup image, optional |
 
-`internal/app/lcd.go` opens the SPI device and sends controller commands/data to the LCD. It handles panel initialization, framebuffer transfer, rotation, and brightness control.
-
-The supported Waveshare 1.3-inch LCD HAT is the target hardware. SPI must be enabled in the operating system. LCD initialization is optional at runtime: if the device or required hardware interfaces are unavailable, the application can continue without the LCD.
-
-## GPIO
-
-`internal/app/gpio.go` uses Linux GPIO character-device ioctls to request and read/write GPIO lines. The implementation defines the ioctl request structures and handles line requests used by the hardware controls.
-
-`internal/app/buttons.go` watches button state and emits logical button events. Joystick repeat behavior is tied to logical screen orientation; `buttonForRotation()` and `rotateButton()` keep navigation semantics consistent when the display is rotated.
-
-## Backlight PWM
-
-`internal/app/backlight_pwm.go` locates and configures the supported PWM sysfs channel for the backlight. It validates the PWM provider/channel and writes period/duty-cycle attributes to control brightness.
-
-The deployment helper `deploy/configure-backlight-pwm.sh` configures the relevant operating-system overlay/provider. The runtime PWM code is separate from the LCD pixel transfer path.
-
-## Hardware-specific assumptions
-
-The application targets Linux systems with the required kernel interfaces enabled:
-
-- packet sockets and packet mmap support for capture;
-- SPI for the LCD;
-- GPIO character-device access for controls;
-- the PWM GPIO overlay/provider expected by the backlight code.
-
-Root privileges are required for packet capture, monitor-mode changes, and direct hardware access in the documented deployment configuration.
-
-## Headless operation
-
-The LCD can be disabled with `-lcd=0`. The capture backend and storage features do not depend on LCD rendering. The interface selector also has a terminal-based path for interactive startup when no LCD selection is used.
+If the LCD cannot be initialized (SPI off, device missing) Trufflerr logs it and continues headless. `-lcd=0` skips it deliberately. The service runs as root because raw sockets, monitor-mode changes and GPIO/SPI/PWM access need it.

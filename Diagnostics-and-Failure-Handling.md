@@ -1,78 +1,52 @@
 # Diagnostics and Failure Handling
 
-## Diagnostics counters
+Trufflerr tracks several stages of its own pipeline so you can tell *where* frames were lost. Open **Diagnostics** on the LCD (`diagnostics.go`).
 
-`internal/app/diagnostics.go` tracks capture health using atomic counters and flags. The diagnostic snapshot includes:
+## Counters
 
-| Metric | Meaning |
+| Metric | Stage |
 |---|---|
-| Kernel packets | Packet-socket packet count reported by the kernel |
-| Kernel drops | Packets dropped by the packet socket/kernel receive path |
-| Kernel queue freezes | TPACKET_V3 queue/block freeze count when available |
-| Frames received | Frames delivered to the application receive handler |
-| Packets saved | Packets successfully written to PCAPNG |
-| Write errors | PCAPNG write failures |
-| Write failed | Whether a capture write failure has occurred |
-| Malformed frames | Invalid ring-frame metadata/length observations |
-| Rollovers | Number of PCAPNG file rotations |
-| Current file bytes | Current PCAPNG writer size |
-| Free disk bytes | Latest available storage measurement |
-| Storage low | Whether free space is below the configured minimum |
+| Kernel packets | Seen by the packet socket |
+| Kernel drops | Dropped by the kernel before Trufflerr read them |
+| Queue freezes | TPACKET_V3 queue freezes reported by the kernel |
+| Frames received | Delivered to the handler |
+| Packets saved | Written to PCAPNG |
+| Write errors / Write failed | PCAPNG write failures |
+| Malformed frames | Ring metadata rejected by validation |
+| Rollovers | PCAPNG segments started |
+| Current file bytes | Size of the active segment |
+| Free disk / Storage low | Latest free space and guard state |
 
-Kernel packet statistics are read with `PACKET_STATISTICS`. The stats structure is 8 bytes for packet/drop counters and can include a third 32-bit freeze counter for TPACKET_V3.
+These counters are expected to differ. Kernel packets exceed saved packets whenever recording is off, the Wi-Fi filter rejects frames, or malformed metadata is skipped. The statistics ticker polls the kernel once per second; free space is refreshed every two seconds. Counters are atomics, so reading them never blocks capture.
 
-The statistics ticker polls once per second. Storage availability is refreshed every two seconds.
+## Guards and failure behaviour
 
-## Distinguishing receive and save counts
+| Situation | What Trufflerr does | Operator action |
+|---|---|---|
+| Free space below `-min-free-mib` | Pauses recording, sets *Storage low*, keeps listening | Free space, then start again |
+| PCAPNG write error | Counts it, marks the capture failed, stops recording | Fix the cause, save, start a new file |
+| Ring metadata invalid | Counts *malformed*, skips the frame | Compare with `-ring=0` if frequent |
+| Ring setup fails | Stops startup with a hint | Use `-ring=0` |
+| LCD init fails | Logs and continues headless | Check SPI/GPIO or use `-lcd=0` |
+| Damaged capture opened from the menu | Reports what is readable, status `PARTIAL` | Export or copy what is intact |
+| Analysis job cancelled or file changed | Discards the result and rescans next time | None |
+| SIGINT/SIGTERM | Orderly shutdown (stop, close, flush, close DB) | Prefer a normal service stop |
 
-The counters describe different stages of the pipeline:
+The low-space pause and the write failure are tracked separately so the UI can say which one happened.
 
-- kernel packets are reported by the socket;
-- frames received are delivered to the application;
-- packets saved are written to the current PCAPNG file.
+## Troubleshooting map
 
-These values are not expected to be identical. A Wi-Fi BPF filter can reject packets in the kernel, malformed ring metadata can prevent a frame from being handled, and capture can be stopped while live reception continues.
-
-## Storage pressure
-
-The free-space guard uses `statfs` and the configured `-min-free-mib` threshold.
-
-When free space falls below the threshold, capture is paused and `StorageLow` is exposed in diagnostics. This is a protective pause, not necessarily a file-write error. Once space becomes available, the low-space condition can clear and capture can be started again by the operator.
-
-Setting `-min-free-mib=0` disables this guard.
-
-## PCAPNG write failure
-
-A write error increments the write-error counter, marks the capture as failed, and stops capture. This state is kept separate from low storage so the UI can distinguish a disk-capacity guard from a failed writer.
-
-After resolving the underlying problem, the operator can save/close the current file and start a fresh capture file. Tests cover recovery through a new capture file after a write failure.
-
-## Ring errors
-
-The TPACKET_V3 reader validates packet offsets and lengths before returning frame bytes. Invalid metadata is counted as malformed ring frames. If the ring cannot be configured at startup, use `-ring=0` to isolate the issue with the recvfrom path.
-
-The fallback path is a diagnostic alternative; it does not change the on-wire capture format or the protocol decoders.
-
-## Shutdown
-
-SIGINT and SIGTERM trigger an orderly shutdown path. The application stops periodic maintenance, stops recording, closes the active PCAPNG file, flushes vendor indexes, closes the SQLite index, and then exits.
-
-If the application is terminated forcibly, buffered file data and final index metadata may not be flushed. Prefer a normal service stop or Ctrl+C.
-
-## Practical troubleshooting map
-
-| Symptom | First places to inspect |
+| Symptom | Look at |
 |---|---|
-| No Wi-Fi interface listed | `/sys/class/net`, `phy80211`, driver support, `iface_setup.go` |
-| Monitor-mode setup fails | `ip`/`iw` availability, driver capabilities, permissions |
-| No frames on Wi-Fi | monitor mode, regulatory domain, channel list, dwell time, adapter/driver support |
-| Ethernet sees only local traffic | switch topology, SPAN/mirror configuration, TAP, interface link state |
-| High kernel drops | packet rate, CPU pressure, ring path, BPF filter, adapter/driver |
-| Ring setup fails | kernel packet mmap support; compare with `-ring=0` |
-| PCAPNG file stops growing | capture state, disk-space guard, write-error diagnostics |
-| LCD unavailable | SPI, GPIO access, device nodes, overlay/PWM setup; try `-lcd=0` |
-| Wrong packet labels | inspect raw PCAPNG in an external analyzer; decoder coverage is best-effort |
+| No Wi-Fi interface listed | `/sys/class/net/<if>/phy80211`, driver, `iface_setup.go` |
+| Monitor mode fails | `ip`/`iw` present, driver supports monitor mode, running as root |
+| No Wi-Fi frames | Channel list and dwell, regulatory domain, adapter, `-drop`/`-minlen` |
+| Wi-Fi APs list empty while idle | **Capture → Live monitor** is OFF, or no beacons on the hopped channels |
+| High kernel drops | Packet rate vs CPU, ring enabled, tighter Wi-Fi filter |
+| Ring setup fails | Kernel packet-mmap support; compare with `-ring=0` |
+| PCAPNG stops growing | Running state, *Storage low*, write errors |
+| Ethernet shows only local traffic | Port placement; use a mirror port or TAP |
+| LCD blank | SPI enabled, GPIO access, PWM overlay; try `-lcd=0` |
+| Odd protocol label | Open the PCAPNG in an external analyzer; decoders are best-effort |
 
-## Operational caveat
-
-Capture completeness depends on the radio/driver, selected channel, interface placement, kernel buffering, CPU load, and storage performance. The diagnostics are intended to expose several loss/failure points; they cannot prove that every frame transmitted on a network was observed.
+Completeness always depends on the radio, channel, buffers, CPU and storage speed; the counters expose several loss points but cannot prove every frame was observed.

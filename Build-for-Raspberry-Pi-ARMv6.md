@@ -70,15 +70,15 @@ It should report an ELF 32-bit LSB executable for ARM. Do not copy an `amd64`, `
 
 ## Install the binary and systemd unit on the Pi
 
-The installer script expects three items in a source-like directory layout: the compiled binary at `build/trufflerr`, plus `deploy/install-service.sh` and `deploy/trufflerr.service`. Transfer only these files to the Pi:
+The installer script expects four items in a source-like directory layout: the compiled binary at `build/trufflerr`, plus `deploy/install-service.sh`, `deploy/configure-backlight-pwm.sh` (called by the installer to set up the LCD backlight) and `deploy/trufflerr.service`. Transfer only these files to the Pi:
 
 ```sh
 PI=pi@raspberrypi.local
 ssh "$PI" 'mkdir -p /tmp/trufflerr-stage/build /tmp/trufflerr-stage/deploy'
 scp build/trufflerr "$PI:/tmp/trufflerr-stage/build/trufflerr"
-scp deploy/install-service.sh deploy/trufflerr.service \
+scp deploy/install-service.sh deploy/configure-backlight-pwm.sh deploy/trufflerr.service \
   "$PI:/tmp/trufflerr-stage/deploy/"
-ssh "$PI" 'chmod 755 /tmp/trufflerr-stage/build/trufflerr /tmp/trufflerr-stage/deploy/install-service.sh && cd /tmp/trufflerr-stage && sudo env BINARY=build/trufflerr ./deploy/install-service.sh'
+ssh "$PI" 'chmod 755 /tmp/trufflerr-stage/build/trufflerr && cd /tmp/trufflerr-stage && sudo env BINARY=build/trufflerr sh ./deploy/install-service.sh'
 ```
 
 Replace `pi@raspberrypi.local` with the SSH username and hostname or IP address of your Raspberry Pi in each command.

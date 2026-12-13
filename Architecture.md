@@ -1,120 +1,69 @@
 # Architecture
 
-## System overview
+Trufflerr is a single Linux binary. `cmd/trufflerr/main.go` calls `app.Run()`, and everything else lives in two packages.
 
-Trufflerr is a Linux application written in Go. It captures link-layer traffic from either:
-
-- a Wi-Fi interface operating in monitor mode, where frames arrive with a radiotap header; or
-- an Ethernet interface, where ordinary Ethernet frames are received.
-
-The application uses Linux packet sockets (`AF_PACKET`, `SOCK_RAW`) and supports two receive paths:
-
-1. a memory-mapped `TPACKET_V3` packet ring, enabled by default;
-2. a `recvfrom`-based fallback path, selected with `-ring=0`.
-
-The application is organized into two principal Go packages:
-
-| Package | Responsibility |
+| Package | Role |
 |---|---|
-| `internal/app` | Runtime orchestration, capture, decoding, controller state, LCD/GPIO/SPI, UI, diagnostics, and PCAPNG writing |
-| `internal/storage` | Directory management, SQLite persistence, vendor/OUI lookup, and per-vendor capture indexes |
+| `internal/app` | Startup, capture, decoding, analysis, controller state, LCD/GPIO/SPI/PWM, menu UI, diagnostics, PCAPNG reading and writing |
+| `internal/storage` | Data directories, SQLite index, OUI vendor lookup, per-vendor capture indexes |
 
-`cmd/trufflerr/main.go` is the executable entry point and delegates to `app.Run()`.
+## Design principles
 
-## Main runtime components
+1. **Raw first.** The PCAPNG writer receives the untouched frame. Nothing downstream can drop, alter or delay what is recorded, and an undecodable frame is still saved.
+2. **Derived data is best-effort.** `PacketInfo`, statistics and network records are summaries. A missing field means the decoder did not see it, not that it was absent from the file.
+3. **One owner for operator state.** The `Controller` holds interface, filters, channels, appearance and the running flag. The UI asks it to change things; it never reaches into the socket itself.
+4. **Bounded memory.** Each live structure has a cap and an eviction rule (see below).
+5. **Hardware is optional.** The capture backend does not depend on the LCD; `-lcd=0` runs headless.
 
-### Startup and orchestration
+## File map
 
-`internal/app/monitor_capture.go` contains `Run()`, which coordinates startup and the long-running capture process. Startup includes:
+| Area | Files |
+|---|---|
+| Startup, flags, receive loop | `monitor_capture.go`, `restart.go`, `settings.go` |
+| Interfaces and sockets | `iface_setup.go`, `ring.go`, `bpf_filter.go` |
+| Recording | `capture_file.go`, `pcapng.go`, `capture_tools.go`, `diagnostics.go` |
+| Decoding | `packet_info.go`, `protocol_decode.go`, `eapol.go` |
+| Live monitor | `live_monitor.go` |
+| Analysis engine | `analysis.go`, `wifi_inventory.go`, `pcapng_reader.go`, `capture_report.go`, `report_format.go` |
+| Network intelligence | `network_intel.go`, `network_ui.go` |
+| Controller and UI | `control.go`, `ui.go`, `insight_ui.go`, `buttons.go`, `theme.go` |
+| Display hardware | `lcd.go`, `gfx.go`, `gpio.go`, `backlight_pwm.go`, `icons.go`, `font_unifont.go` |
+| Storage | `internal/storage/{storage,dbindex,network_records,oui}.go` |
 
-1. parsing command-line flags;
-2. loading persistent JSON settings;
-3. discovering Wi-Fi and Ethernet interfaces;
-4. selecting an interface, unless `-iface` was supplied or a one-time selector skip is active;
-5. configuring monitor mode for Wi-Fi;
-6. creating storage directories and opening the SQLite index;
-7. creating the controller and wiring settings/restart callbacks;
-8. opening and binding the packet socket;
-9. optionally initializing the LCD;
-10. starting maintenance goroutines and the selected receive loop.
+## Life of a frame
 
-The socket is created with protocol zero. The BPF program is attached before `bind()`, so packets are not queued on the socket before the filter is installed.
+`Run()` opens the packet socket, then loops reading frames from the ring (or `recvfrom` with `-ring=0`) and passes each to `handleFrame` (Wi-Fi) or `handleEthernetFrame`.
 
-### Capture and control
+**While recording**, the handler holds the capture lock and
+1. writes the raw bytes to the current PCAPNG segment (rotating it at `-max-file-mib`);
+2. decodes the frame into a `PacketInfo`, feeding the packet ledger, the session statistics and the persistent network-intelligence records;
+3. updates the Wi-Fi access point inventory and the protocol trackers (beacon log, handshake observations).
 
-`Controller` in `internal/app/control.go` owns operator-facing state and operations. It tracks the selected interface and interface kind, capture-running state, filter configuration, channel presets and dwell time, appearance settings, and callbacks for interface or service restarts.
+**While idle**, the lock is released and, if *live monitor* is on, the frame is decoded into the ledger, session statistics and Wi-Fi inventory only. Nothing is written to PCAPNG, SQLite or the vendor index.
 
-The controller is distinct from the packet receive loop. The receive loop can continuously receive frames while recording remains stopped. Capture start/stop determines whether frames are written to the active PCAPNG file.
+Start and stop only flip whether step 1 happens; the receive loop never stops.
 
-### Packet analysis
+## Controller and callbacks
 
-The capture handlers in `monitor_capture.go` branch by interface kind:
+`Controller` (`control.go`) carries the selected interface and kind, running state, filter configuration, channel presets and dwell time, appearance settings, and live-monitor state. It exposes getters and setters and calls back into the runtime through `SetOnChange` (persist settings), `SetOnInterfaceRestart` and `SetOnServiceRestart`. The socket is attached with `attachSocket`, which also records whether the Wi-Fi kernel filter can be replaced live.
 
-- Wi-Fi frames are passed through radiotap and 802.11 handling.
-- Ethernet frames are passed to the Ethernet decoder.
+## Concurrency
 
-`packet_info.go` creates compact `PacketInfo` records for the live analyzer. `protocol_decode.go` contains DNS and DHCP decoding helpers. `network_intel.go` builds higher-level observations such as devices, leases, DNS activity, ARP state, IPv6 observations, and transport conversations.
+Long-lived goroutines: the channel hopper, a one-second maintenance ticker (flush PCAPNG, flush network intelligence), packet-socket statistics polling, the storage-space monitor, the LCD input/render loop, and the file-analysis job. Shared state uses its own mutex or atomics: `frameMu` for the capture file, the controller mutex for operator state, atomics for diagnostics counters, and a mutex inside each analysis structure.
 
-These decoded records support the LCD and local history. The PCAPNG writer receives raw captured frame bytes and preserves the capture link type.
+The hot path stays light: it holds `frameMu` only while recording, and the analysis structures are allocation-free per packet in the steady state.
 
-### Persistence
+## Memory bounds at a glance
 
-Persistent state is split by purpose:
+| Structure | Bound | When full |
+|---|---|---|
+| Packet ledger history | 32 packets | oldest dropped |
+| Live devices, DHCP, ARP, conversations | fixed caps | oldest evicted, accumulated data persisted |
+| Session/report tables | 512 rows each | lower-traffic half dropped, report marked truncated |
+| Wi-Fi inventory | 256 APs, 128 stations per AP | stalest AP evicted |
+| SQLite history | 5,000 rows per category | pruned periodically |
+| File analysis cache | 4 reports | oldest evicted |
 
-- `trufflerr.json` stores user preferences and capture configuration.
-- `trufflerr.db` stores indexed network observations and historical records.
-- `pcapng/` stores raw capture files.
-- `by-vendor/` stores vendor-oriented indexes associated with capture files.
+## Package boundary
 
-The SQLite implementation is in `internal/storage`. The capture writer and file lifecycle are in `internal/app/capture_file.go` and `internal/app/pcapng.go`.
-
-## Data flow
-
-```text
-Linux network interface
-        |
-        v
-AF_PACKET raw socket
-        |
-        +---- Wi-Fi socket BPF (when applicable)
-        |
-        v
-TPACKET_V3 ring or recvfrom
-        |
-        v
-Wi-Fi / Ethernet frame handler
-        |
-        +----> packet ledger and live analyzer
-        |
-        +----> network-intelligence observations
-        |          |
-        |          +----> SQLite history
-        |
-        +----> capture writer (only while recording)
-                   |
-                   v
-                 PCAPNG
-```
-
-The BPF filter is Wi-Fi/radiotap-specific. Ethernet capture is deliberately unfiltered by that 802.11 filter.
-
-## Concurrency model
-
-The runtime uses goroutines for independent periodic or asynchronous work, including:
-
-- Wi-Fi channel hopping;
-- packet-socket statistics polling;
-- storage-space monitoring;
-- periodic PCAPNG flushing and network-intelligence persistence;
-- LCD input/UI processing.
-
-Shared state is protected with mutexes or atomics where required. For example, capture-file operations use `frameMu`, controller state uses its own mutex, and diagnostics counters use atomic values.
-
-The capture path should remain lightweight: packet reception and bounded decoding occur continuously, while persistence and maintenance are coordinated separately.
-
-## Important boundaries
-
-- The application is Linux-specific because packet sockets, TPACKET rings, sysfs interface discovery, GPIO character-device ioctls, SPI, and PWM sysfs are Linux interfaces.
-- Wi-Fi monitor-mode setup shells out to `ip` and `iw`; it does not implement nl80211 directly.
-- The LCD is optional. If LCD setup fails or is disabled, the application can continue headless.
-- The PCAPNG file is the raw capture artifact. UI summaries and SQLite rows are derived metadata, not substitutes for the original frames.
+`internal/app` depends on `internal/storage`, never the reverse. Anything platform-specific (packet sockets, TPACKET rings, sysfs discovery, GPIO ioctls, SPI, PWM sysfs) lives in `app`; Wi-Fi mode changes shell out to `ip` and `iw` instead of speaking nl80211.

@@ -99,7 +99,7 @@ Run the one-command installer again. It rebuilds and replaces the binary, refres
 From a Trufflerr source checkout:
 
 ```sh
-sudo ./deploy/uninstall-service.sh
+sudo sh ./deploy/uninstall-service.sh
 ```
 
 The uninstall script removes and disables the systemd unit but deliberately keeps `/opt/trufflerr` and `/var/lib/trufflerr` so the binary and captured data are not deleted. Remove those directories manually only when you are certain you no longer need them.
