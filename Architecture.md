@@ -1,18 +1,18 @@
 # Architecture
 
-Trufflerr is a single Linux binary. `cmd/trufflerr/main.go` calls `app.Run()`, and everything else lives in two packages.
+Trufflerr is a single Linux binary. `cmd/trufflerr/main.go` calls `app.Run()`, and the application is split across two internal packages.
 
 | Package | Role |
 |---|---|
-| `internal/app` | Startup, capture, decoding, analysis, controller state, LCD/GPIO/SPI/PWM, menu UI, diagnostics, PCAPNG reading and writing |
-| `internal/storage` | Data directories, SQLite index, OUI vendor lookup, per-vendor capture indexes |
+| `internal/app` | Startup, capture, decoding, analysis, controller state, LCD/GPIO/SPI/PWM, menu UI, WebUI, diagnostics, PCAPNG reading and writing |
+| `internal/storage` | Data directories, SQLite index, OUI vendor lookup and per-vendor capture indexes |
 
 ## Design principles
 
-1. **Raw first.** The PCAPNG writer receives the untouched frame. Nothing downstream can drop, alter or delay what is recorded, and an undecodable frame is still saved.
-2. **Derived data is best-effort.** `PacketInfo`, statistics and network records are summaries. A missing field means the decoder did not see it, not that it was absent from the file.
-3. **One owner for operator state.** The `Controller` holds interface, filters, channels, appearance and the running flag. The UI asks it to change things; it never reaches into the socket itself.
-4. **Bounded memory.** Each live structure has a cap and an eviction rule (see below).
+1. **Raw first.** While recording, the PCAPNG writer receives the original frame before decoding. An undecodable frame is still recorded.
+2. **Derived data is best-effort.** `PacketInfo`, statistics and network records are summaries. A missing field means the decoder did not observe it, not necessarily that it was absent from the capture.
+3. **One owner for operator state.** The `Controller` holds interface, filters, channels, appearance and running state. The LCD UI and WebUI change settings through the controller.
+4. **Bounded memory.** Each live structure has a cap and an eviction rule.
 5. **Hardware is optional.** The capture backend does not depend on the LCD; `-lcd=0` runs headless.
 
 ## File map
@@ -26,44 +26,52 @@ Trufflerr is a single Linux binary. `cmd/trufflerr/main.go` calls `app.Run()`, a
 | Live monitor | `live_monitor.go` |
 | Analysis engine | `analysis.go`, `wifi_inventory.go`, `pcapng_reader.go`, `capture_report.go`, `report_format.go` |
 | Network intelligence | `network_intel.go`, `network_ui.go` |
-| Controller and UI | `control.go`, `ui.go`, `insight_ui.go`, `buttons.go`, `theme.go` |
+| LCD controller and UI | `control.go`, `ui.go`, `insight_ui.go`, `buttons.go`, `theme.go` |
+| WebUI | `webui.go`, `webui/index.html` (embedded single-page browser application) |
 | Display hardware | `lcd.go`, `gfx.go`, `gpio.go`, `backlight_pwm.go`, `icons.go`, `font_unifont.go` |
 | Storage | `internal/storage/{storage,dbindex,network_records,oui}.go` |
 
 ## Life of a frame
 
-`Run()` opens the packet socket, then loops reading frames from the ring (or `recvfrom` with `-ring=0`) and passes each to `handleFrame` (Wi-Fi) or `handleEthernetFrame`.
+`Run()` opens the packet socket, then reads frames from the ring (or `recvfrom` with `-ring=0`) and passes each frame to the Wi-Fi or Ethernet handler.
 
-**While recording**, the handler holds the capture lock and
-1. writes the raw bytes to the current PCAPNG segment (rotating it at `-max-file-mib`);
-2. decodes the frame into a `PacketInfo`, feeding the packet ledger, the session statistics and the persistent network-intelligence records;
-3. updates the Wi-Fi access point inventory and the protocol trackers (beacon log, handshake observations).
+**While recording**, the handler:
 
-**While idle**, the lock is released and, if *live monitor* is on, the frame is decoded into the ledger, session statistics and Wi-Fi inventory only. Nothing is written to PCAPNG, SQLite or the vendor index.
+1. writes the original bytes to the current PCAPNG segment, rotating it at `-max-file-mib` when necessary;
+2. decodes the frame into `PacketInfo`;
+3. feeds the packet ledger and session statistics;
+4. updates the Wi-Fi access-point inventory and protocol observations;
+5. records Network Intelligence observations in SQLite and updates any matching OUI vendor capture indexes.
 
-Start and stop only flip whether step 1 happens; the receive loop never stops.
+**While idle**, the lock is released and, if Live monitor is enabled, frames are decoded into the packet ledger, session statistics and Wi-Fi AP inventory only. Nothing is written to PCAPNG, SQLite or the vendor index.
+
+The WebUI does not implement a second capture engine. It serves a browser interface over the same controller, live analysis state, storage and report jobs used by the LCD interface.
 
 ## Controller and callbacks
 
-`Controller` (`control.go`) carries the selected interface and kind, running state, filter configuration, channel presets and dwell time, appearance settings, and live-monitor state. It exposes getters and setters and calls back into the runtime through `SetOnChange` (persist settings), `SetOnInterfaceRestart` and `SetOnServiceRestart`. The socket is attached with `attachSocket`, which also records whether the Wi-Fi kernel filter can be replaced live.
+`Controller` (`control.go`) carries the selected interface and kind, running state, filter configuration, channel presets and dwell, appearance settings, and Live monitor state. It exposes getters and setters and calls back into the runtime through `SetOnChange` (persist settings), `SetOnInterfaceRestart` and `SetOnServiceRestart`. The socket is attached with `attachSocket`, which also records whether the Wi-Fi kernel filter can be replaced live.
+
+## WebUI server
+
+`webui.go` starts a local HTTP server on the selected IPv4 address and TCP port 8080. It prefers the interface used by the default route, falling back to the first suitable active IPv4 interface. The browser application is embedded from `webui/index.html`; it does not require a separate static-file deployment. The user starts and stops the server from the LCD WebUI menu. See [WebUI](WebUI) for login and network-safety details.
 
 ## Concurrency
 
-Long-lived goroutines: the channel hopper, a one-second maintenance ticker (flush PCAPNG, flush network intelligence), packet-socket statistics polling, the storage-space monitor, the LCD input/render loop, and the file-analysis job. Shared state uses its own mutex or atomics: `frameMu` for the capture file, the controller mutex for operator state, atomics for diagnostics counters, and a mutex inside each analysis structure.
+Long-lived goroutines include the channel hopper, a maintenance ticker (PCAPNG flush and Network Intelligence flush), packet-socket statistics polling, storage-space monitoring, the LCD input/render loop, the WebUI HTTP server and the file-analysis job. Shared state uses its own mutex or atomics: `frameMu` for the capture file, the controller mutex for operator state, atomics for diagnostics counters, and mutexes inside analysis structures.
 
-The hot path stays light: it holds `frameMu` only while recording, and the analysis structures are allocation-free per packet in the steady state.
+The hot path stays light: it holds `frameMu` only while recording, and the analysis structures are designed to avoid per-packet allocations in steady state.
 
 ## Memory bounds at a glance
 
 | Structure | Bound | When full |
 |---|---|---|
-| Packet ledger history | 32 packets | oldest dropped |
-| Live devices, DHCP, ARP, conversations | fixed caps | oldest evicted, accumulated data persisted |
-| Session/report tables | 512 rows each | lower-traffic half dropped, report marked truncated |
-| Wi-Fi inventory | 256 APs, 128 stations per AP | stalest AP evicted |
-| SQLite history | 5,000 rows per category | pruned periodically |
-| File analysis cache | 4 reports | oldest evicted |
+| Packet ledger history | 32 packets | Oldest dropped |
+| Live devices, DHCP, ARP, conversations | Fixed caps | Oldest evicted; accumulated data persisted |
+| Session/report tables | 512 rows each | Lower-traffic half dropped; report marked truncated |
+| Wi-Fi inventory | 256 APs, 128 stations per AP | Stalest AP evicted |
+| SQLite history | 5,000 rows per category | Pruned periodically |
+| File-analysis cache | 4 reports | Oldest evicted |
 
 ## Package boundary
 
-`internal/app` depends on `internal/storage`, never the reverse. Anything platform-specific (packet sockets, TPACKET rings, sysfs discovery, GPIO ioctls, SPI, PWM sysfs) lives in `app`; Wi-Fi mode changes shell out to `ip` and `iw` instead of speaking nl80211.
+`internal/app` depends on `internal/storage`, never the reverse. Platform-specific code (packet sockets, TPACKET rings, sysfs discovery, GPIO ioctls, SPI and PWM sysfs) lives in `app`; Wi-Fi mode changes use `ip` and `iw` rather than speaking nl80211 directly.

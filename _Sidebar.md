@@ -4,19 +4,20 @@
 - [[Installation]]
 - [[Build for Raspberry Pi ARMv6]]
 
-**Architecture and internals**
-- [[Architecture]]
+**Capture and analysis**
 - [[Capture Pipeline]]
 - [[Packet Processing]]
-
-**Network analysis**
-- [[Network Intelligence]]
 - [[Capture Analysis]]
-- [[Storage and Data Model]]
+- [[Network Intelligence]]
 
-**Application and hardware**
+**Files and internals**
+- [[Storage and Data Model]]
+- [[Architecture]]
 - [[Configuration and Runtime]]
+
+**Interfaces and hardware**
 - [[Controller-UI-and-Hardware]]
+- [[WebUI]]
 
 **Development and troubleshooting**
 - [[Diagnostics and Failure Handling]]

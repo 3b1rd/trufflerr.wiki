@@ -94,6 +94,10 @@ The executable is installed at `/opt/trufflerr/trufflerr`. The systemd unit is i
 
 Run the one-command installer again. It rebuilds and replaces the binary, refreshes the unit file, and restarts the service. Existing settings, PCAPNG files, exports, and the SQLite database in `/var/lib/trufflerr` are kept.
 
+## Use the WebUI
+
+After installation, enable the browser interface from the LCD **WebUI** menu. For address, PIN login and security notes, see [WebUI](WebUI).
+
 ## Uninstall the service
 
 From a Trufflerr source checkout:

@@ -46,7 +46,7 @@ The Wi-Fi handler reads RSSI and the channel frequency from the radiotap header 
 
 ## Recording versus listening
 
-The socket is read continuously. **Start** opens a PCAPNG file and sets the running flag; **Save** closes it. While no file is open, *live monitor* (default on) still feeds the in-memory views; see [Capture Analysis](Capture-Analysis).
+The socket is read continuously. **Start** opens a PCAPNG file and sets the running flag; **Save** closes it. While no file is open, **Analyzer → Live monitor** (default on) still feeds the in-memory packet, session and Wi-Fi AP views; see [Capture Analysis](Capture-Analysis).
 
 | Source | PCAPNG link type |
 |---|---|
