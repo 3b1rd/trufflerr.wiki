@@ -30,7 +30,7 @@ Trufflerr is configured by command-line flags, by a small JSON settings file, an
 
 ## Saved settings
 
-`AppSettings` (`settings.go`) stores the selected interface and its kind, channels and dwell, the drop filter, brightness, theme, monochrome, color inversion, rotation, startup-splash state, `live_monitor_disabled`, and a one-shot flag that skips the interface selector after a restart.
+`AppSettings` (`settings.go`) stores the selected interface and its kind, channels and dwell, the drop filter, brightness, theme, monochrome, color inversion, rotation, startup-splash state, `live_monitor_disabled`, GPS and geotagging preferences, and a one-shot flag that skips the interface selector after a restart.
 
 - Available palettes are Teal, Green, Amber and Blue.
 - Brightness is normalized to the supported 10–100% range.
@@ -40,7 +40,7 @@ Trufflerr is configured by command-line flags, by a small JSON settings file, an
 
 Older settings files remain usable: missing keys take their defaults (Live monitor enabled, splash enabled, full brightness, normal color mode).
 
-The WebUI server state, selected WebUI address and Access PIN are runtime-only. The server starts **OFF** after application startup and must be enabled from the LCD **WebUI** menu.
+GPS enablement and geotagging preferences are saved with the other application settings. The WebUI server state, selected WebUI address and Access PIN are runtime-only. The server starts **OFF** after application startup and must be enabled from **Management → WebUI** on the LCD.
 
 ## Choosing the interface
 
@@ -48,7 +48,7 @@ An explicit `-iface` skips selection. Otherwise a saved interface is used or the
 
 ## Restarts
 
-`restart.go` detects whether the process runs under the systemd unit. Changing the capture interface writes the selector-skip marker and restarts the application or service so the new interface is opened cleanly; the marker is consumed once on the next start. **System → Restart** and KEY3 (double press) request a service restart. The WebUI can also request an interface or service restart.
+`restart.go` detects whether the process runs under the systemd unit. Changing the capture interface writes the selector-skip marker and restarts the application or service so the new interface is opened cleanly; the marker is consumed once on the next start. **Management → System → Restart** and KEY3 (double press) request a service restart. The WebUI can also request an interface or service restart.
 
 ## Runtime behaviour
 
@@ -56,4 +56,4 @@ An explicit `-iface` skips selection. Otherwise a saved interface is used or the
 - With the LCD disabled, the same process runs headless and logs to stdout/journal.
 - Filters, Wi-Fi channels and dwell can be changed live; the capture interface itself requires a restart.
 - Live monitor can analyze traffic while idle without writing a PCAPNG file or persistent Network Intelligence records.
-- WebUI is an optional local HTTP server enabled from the LCD; it does not start automatically. See [WebUI](WebUI).
+- WebUI is an optional local HTTP server enabled from **Management → WebUI** on the LCD; it does not start automatically. GPS is optional and its status is available from the LCD root-level **GPS** page. See [WebUI](WebUI) and [GPS and Geotagging](GPS-and-Geotagging).

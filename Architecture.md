@@ -53,7 +53,11 @@ The WebUI does not implement a second capture engine. It serves a browser interf
 
 ## WebUI server
 
-`webui.go` starts a local HTTP server on the selected IPv4 address and TCP port 8080. It prefers the interface used by the default route, falling back to the first suitable active IPv4 interface. The browser application is embedded from `webui/index.html`; it does not require a separate static-file deployment. The user starts and stops the server from the LCD WebUI menu. See [WebUI](WebUI) for login and network-safety details.
+`webui.go` starts a local HTTP server on the selected IPv4 address and TCP port 8080. It prefers the interface used by the default route, falling back to the first suitable active IPv4 interface. The browser application is embedded from `webui/index.html`; it does not require a separate static-file deployment. The user starts and stops the server from **Management → WebUI** in the LCD menu. See [WebUI](WebUI) for login and network-safety details.
+
+## GPS metadata
+
+GPS is an optional metadata source alongside the packet-capture path. When the receiver provides a usable fix and geotagging is enabled, Trufflerr can associate location information with Wi-Fi observations collected during recording. The location data is persisted separately in a `.gps.jsonl` sidecar and linked to its capture context in the local index; the original PCAPNG frames remain unchanged. If a valid fix is unavailable, Trufflerr does not infer a position. See [GPS and Geotagging](GPS-and-Geotagging).
 
 ## Concurrency
 

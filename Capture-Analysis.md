@@ -58,7 +58,7 @@ The list also includes security and channel summaries. AP vendor names use the e
 
 Security is derived from capability fields and RSN/WPA information elements. Labels include `OPEN`, `WEP`, `WPA`, `WPA2-PSK`, `WPA2-EAP`, `WPA3-SAE`, `WPA2/WPA3`, `WPA3-EAP-192` and `OWE`, with protected-management-frame status (`capable` / `required`). SSIDs are sanitized (control characters replaced, 32-byte limit) before reaching the LCD or an export.
 
-The table holds at most 256 access points (stalest evicted) and 128 stations per access point. This is a receive-only view; Trufflerr does not transmit to discover APs.
+The table holds at most 256 access points (stalest evicted) and 128 stations per access point. This is a receive-only view; Trufflerr does not transmit to discover APs. When GPS and geotagging are enabled, location metadata can be associated with Wi-Fi observations during recording; it is stored separately from the raw PCAPNG frames. See [GPS and Geotagging](GPS-and-Geotagging).
 
 ## File analysis
 

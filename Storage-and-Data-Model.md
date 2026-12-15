@@ -6,8 +6,9 @@ Trufflerr keeps several kinds of data, each with a different job:
 |---|---|---|
 | Raw frames | `pcapng/*.pcapng` | Original captured frames in a standard PCAPNG file |
 | Exported files | `pcapng/exports/` | Capture copies and text/JSON reports |
-| Derived history | `trufflerr.db` (SQLite) | Devices, DHCP, DNS, ARP, IPv6 and conversations |
-| Preferences | `trufflerr.json` | Interface, channels, filters and display preferences |
+| Derived history | `trufflerr.db` (SQLite) | Devices, DHCP, DNS, ARP, IPv6, conversations and capture/observation associations |
+| GPS metadata | JSON Lines sidecar associated with a capture | Timestamped GPS/location metadata for geotagged observations; separate from raw frames |
+| Preferences | `trufflerr.json` | Interface, channels, filters, GPS/geotagging and display preferences |
 | Vendor capture indexes | `by-vendor/*.conf` | Per-vendor references to PCAPNG files |
 
 Paths are defined in `internal/storage`; `-config` and `-db` override the settings and database file locations.
@@ -59,10 +60,18 @@ On the LCD, browse these indexes through **Files → By vendor → vendor → ca
 
 The storage setup migrates the older nested `by-vendor/<Vendor>/index.txt` layout to flat `by-vendor/<Vendor>.conf` files.
 
+## GPS metadata and geotagging
+
+The original PCAPNG stream remains unchanged: GPS coordinates are stored as associated metadata rather than inserted into or used to rewrite captured packet frames. When GPS and geotagging are enabled and a usable receiver fix is available, location information can be associated with Wi-Fi observations recorded during the capture.
+
+GPS metadata is written separately as a `.gps.jsonl` JSON Lines sidecar associated with the capture. The local SQLite index retains the associations needed to relate location observations to their capture context. This separation keeps the PCAPNG file compatible with standard packet-analysis tools. A missing or invalid GPS fix is not replaced with an estimated coordinate.
+
+The sidecar contains location information and may reveal the physical route or places where observations were collected. Treat it as sensitive capture data when copying, exporting or sharing archives. See [GPS and Geotagging](GPS-and-Geotagging).
+
 ## Shutdown
 
 On SIGINT or SIGTERM the runtime stops maintenance, stops recording, closes the PCAPNG file, flushes vendor indexes and closes SQLite. A forced kill can lose the last second of buffered frames and final index sizes, so prefer `systemctl stop` or Ctrl+C.
 
 ## What is not stored
 
-Live monitor, the packet ledger, Session stats and the Wi-Fi AP inventory are in-memory views. They disappear on restart or session reset. Network Intelligence records and vendor capture indexes are written during recording. Reports are written only when you choose **Export report** (see [Capture Analysis](Capture-Analysis)).
+Live monitor, the packet ledger, Session stats and the Wi-Fi AP inventory are in-memory views. They disappear on restart or session reset. Network Intelligence records, vendor capture indexes and enabled GPS observation metadata are written during recording. Reports are written only when you choose **Export report** (see [Capture Analysis](Capture-Analysis)).

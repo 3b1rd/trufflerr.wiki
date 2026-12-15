@@ -1,6 +1,6 @@
 # Diagnostics and Failure Handling
 
-Trufflerr tracks several stages of its pipeline so you can tell *where* frames were lost. Open **Diagnostics** on the LCD root menu (or press KEY2).
+Trufflerr tracks several stages of its pipeline so you can tell *where* frames were lost. Open **Management → Diagnostics** on the LCD (or use the KEY2 shortcut).
 
 ## Counters
 
@@ -19,7 +19,7 @@ Trufflerr tracks several stages of its pipeline so you can tell *where* frames w
 
 These counters are expected to differ. Kernel packets exceed saved packets whenever recording is off, the Wi-Fi filter rejects frames, or malformed metadata is skipped. The statistics ticker polls the kernel once per second; free space is refreshed every two seconds. Counters are atomic, so reading them does not block capture.
 
-The WebUI exposes the capture diagnostics in **System → Capture diagnostics**.
+The WebUI exposes the capture diagnostics in **System → Capture diagnostics**; on the LCD they are grouped under **Management → Diagnostics**.
 
 ## Guards and failure behaviour
 
@@ -49,9 +49,11 @@ The low-space pause and write failure are tracked separately so the UI can say w
 | PCAPNG stops growing | Running state, *Storage low*, write errors |
 | Ethernet shows only local traffic | Port placement; use an authorized mirror port or TAP |
 | LCD blank | SPI enabled, GPIO access, PWM overlay; try `-lcd=0` |
+| GPS is not detected | Check the USB connection and whether Linux exposes the receiver as a serial device; see [GPS and Geotagging](GPS-and-Geotagging) |
+| GPS has no fix | Move the receiver to a location with a clearer view of the sky and check satellite/HDOP status |
 | WebUI will not start | Check that an active interface has a usable IPv4 address and that TCP port 8080 is available |
-| WebUI login rejects the PIN | Read the current 8-digit PIN on the LCD; it changes each time the server is switched OFF and ON |
-| Browser cannot connect | Confirm the address shown under LCD → WebUI → IP and that the browser is on a network that can reach that interface |
+| WebUI login rejects the PIN | Read the current 8-digit PIN under **Management → WebUI** on the LCD; it changes each time the server is switched OFF and ON |
+| Browser cannot connect | Confirm the address shown under LCD → Management → WebUI → IP and that the browser is on a network that can reach that interface |
 | Odd protocol label | Open the PCAPNG in an external analyzer; decoders are best-effort |
 
 Completeness depends on the radio, channel, buffers, CPU and storage speed. The counters expose several loss points but cannot prove that every frame was observed.

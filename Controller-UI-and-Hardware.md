@@ -6,7 +6,7 @@
 
 ## LCD menu map
 
-The root menu is organized by task. Each feature or setting has one home, and `TestMenuLayoutGroupsEachFeatureOnce` checks that the menu does not duplicate entries.
+The root menu is organized by task. Capture, analysis, network history, GPS and files remain directly accessible. Device configuration and maintenance functions are grouped under **Management**.
 
 ```text
 Capture
@@ -43,6 +43,16 @@ Network
 │   └── IPv6
 └── Connections
 
+GPS
+├── Receiver status
+├── Coordinates
+│   ├── Decimal degrees (DD)
+│   ├── Degrees decimal minutes (DDM)
+│   └── Degrees minutes seconds (DMS)
+├── Altitude / Speed
+├── Satellites / HDOP
+└── GPS / Geotagging controls
+
 Files
 ├── PCAP files
 │   └── Per file: Analysis · Size · Modified · Report · Export report
@@ -54,28 +64,27 @@ Files
 ├── Disk used
 └── Free disk
 
-Diagnostics
-WebUI
-├── WebUI server (ON / OFF)
-├── Interface
-├── IP
-└── Access PIN
-
-Display
-├── Brightness
-├── Color
-├── Monochrome
-├── Invert colors
-├── Rotation
-└── Startup splash
-
-System
-├── Restart
-├── Exit
-└── Power off
+Management
+├── WebUI
+│   ├── WebUI server (ON / OFF)
+│   ├── Interface
+│   ├── IP
+│   └── Access PIN
+├── Diagnostics
+├── Display
+│   ├── Brightness
+│   ├── Color
+│   ├── Monochrome
+│   ├── Invert colors
+│   ├── Rotation
+│   └── Startup splash
+└── System
+    ├── Restart
+    ├── Exit
+    └── Power off
 ```
 
-**Diagnostics** is a separate root item and can also be opened with KEY2. **WebUI** is a separate root item; its server starts only when explicitly enabled.
+Diagnostics, WebUI, Display and System are grouped under **Management** instead of appearing as separate root-level entries. The WebUI server starts only when explicitly enabled. The GPS page is a separate root item so receiver status and location controls remain easy to reach.
 
 ### Navigation and dynamic lists
 
@@ -87,11 +96,11 @@ System
 - Dynamic lists are snapshots when opened. Go back and reopen a list to refresh it.
 - File analysis runs in a background job so LCD drawing stays responsive. The status row shows progress and then `READY`, `PARTIAL` or an error.
 
-`insight_ui.go` builds Analyzer views; `network_ui.go` builds the Network lists; `webui.go` serves the browser interface.
+`insight_ui.go` builds Analyzer views; `network_ui.go` builds the Network lists; `webui.go` serves the browser interface. GPS status and location data are surfaced through the GPS menu and the browser GPS workspace.
 
 ## Icon system
 
-The LCD uses a purpose-built set of **63 16×16 one-bit icons** in `icons.go`. Each icon has one meaning and is reused only for rows with the same meaning. The root menu entries—Capture, Analyzer, Network, Files, Diagnostics, WebUI, Display and System—have distinct icons. The icons are drawn in the current text color, so they follow the active palette and monochrome mode.
+The LCD uses a purpose-built set of one-bit icons in `icons.go`. Root menu entries have distinct icons, including the dedicated GPS and Management entries. The icons are drawn in the current text color, so they follow the active palette and monochrome mode.
 
 ## Rendering and appearance
 
@@ -109,5 +118,6 @@ Target: Raspberry Pi with the Waveshare 1.3-inch LCD HAT.
 | Buttons and joystick | `gpio.go`, `buttons.go` | GPIO character-device ioctls; joystick repeat follows logical orientation |
 | Backlight | `backlight_pwm.go` | PWM sysfs channel from the `pwm-gpio` overlay; `deploy/configure-backlight-pwm.sh` configures it |
 | Startup splash | `splash.go` | Optional startup artwork |
+| GPS receiver | USB serial device | Compatible NMEA receiver; GPS is optional |
 
 If LCD initialization fails (for example, SPI is disabled or the device is missing), Trufflerr logs the error and continues headless. `-lcd=0` skips LCD initialization deliberately. The service runs as root because packet capture, monitor-mode changes and LCD GPIO/SPI/PWM access require elevated privileges.

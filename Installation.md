@@ -94,9 +94,13 @@ The executable is installed at `/opt/trufflerr/trufflerr`. The systemd unit is i
 
 Run the one-command installer again. It rebuilds and replaces the binary, refreshes the unit file, and restarts the service. Existing settings, PCAPNG files, exports, and the SQLite database in `/var/lib/trufflerr` are kept.
 
+## Optional GPS receiver
+
+GPS is optional and is not required for packet capture. To record location metadata, connect a compatible USB GPS receiver that exposes an NMEA stream through a Linux serial device. The VK-172 (u-blox 7) is a supported reference receiver. After connecting it, use the LCD **GPS** menu to check receiver status and configure GPS/geotagging. Position data depends on satellite reception; a usable fix may not be available indoors. See [GPS and Geotagging](GPS-and-Geotagging).
+
 ## Use the WebUI
 
-After installation, enable the browser interface from the LCD **WebUI** menu. For address, PIN login and security notes, see [WebUI](WebUI).
+After installation, enable the browser interface from **Management → WebUI** on the LCD. For address, PIN login and security notes, see [WebUI](WebUI).
 
 ## Uninstall the service
 

@@ -9,6 +9,7 @@
 - [[Packet Processing]]
 - [[Capture Analysis]]
 - [[Network Intelligence]]
+- [[GPS and Geotagging]]
 
 **Files and internals**
 - [[Storage and Data Model]]

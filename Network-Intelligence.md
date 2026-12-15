@@ -16,7 +16,7 @@ Network
 
 The interface filter changes only what is listed; it does not change capture or PCAPNG. Each LCD list shows at most 100 rows, and folder counts use the same cap (`100+`). The browser Network page exposes the same record categories with an interface filter and manual refresh.
 
-The Wi-Fi access-point survey is not part of this menu: it lives under **Analyzer → Wi-Fi APs**. It is an in-memory live view described in [Capture Analysis](Capture-Analysis).
+The Wi-Fi access-point survey is not part of this menu: it lives under **Analyzer → Wi-Fi APs**. It is an in-memory live view described in [Capture Analysis](Capture-Analysis). When GPS and geotagging are enabled, location metadata can be associated with Wi-Fi observations during recording; see [GPS and Geotagging](GPS-and-Geotagging).
 
 ## Devices and OUI vendor lookup
 

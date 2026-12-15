@@ -4,20 +4,20 @@ Trufflerr includes an embedded browser interface for controlling the device from
 
 ## Enable the server
 
-1. Open **WebUI** from the LCD root menu.
+1. Open **Management → WebUI** from the LCD root menu.
 2. Set **WebUI server** to **ON**.
-3. Read the **IP** address and current **Access PIN** shown in the WebUI menu.
+3. Read the **IP** address and current **Access PIN** shown under **Management → WebUI**.
 4. On a device that can reach that interface, open `http://<device-ip>:8080`.
 5. Enter the current 8-digit PIN to start a browser session.
 
 The server selects an active interface automatically. It prefers the interface used by the default IPv4 route; if that interface does not have a usable IPv4 address, it falls back to the first suitable active IPv4 interface. The server binds to the selected address on TCP port `8080`.
 
-Use **Back** on the LCD to leave the WebUI menu without stopping the server. Set **WebUI server** to **OFF** to stop it. The server is not started automatically at application boot.
+Use **Back** on the LCD to leave the Management → WebUI menu without stopping the server. Set **WebUI server** to **OFF** to stop it. The server is not started automatically at application boot.
 
 ## Access PIN and login
 
 - A new random 8-digit Access PIN is generated whenever the WebUI server starts.
-- The PIN is displayed on the LCD under **WebUI → Access PIN**. The browser login field is masked.
+- The PIN is displayed on the LCD under **Management → WebUI → Access PIN**. The browser login field is masked.
 - Spaces and dash characters in the entered PIN are ignored.
 - The PIN changes after the server is switched OFF and ON; use the currently displayed value.
 - Ten incorrect PIN attempts from the same remote address within the five-minute attempt window trigger a temporary login limit. Switching WebUI OFF and ON generates a new PIN and resets the in-memory limit.
@@ -27,7 +27,7 @@ The API requires an authenticated session. State-changing POST requests also rej
 
 ## Browser workspace
 
-The browser navigation has six main areas:
+The browser navigation has seven main areas:
 
 ### Capture
 
@@ -63,6 +63,15 @@ The Network page provides an interface filter and tables for:
 
 These records are populated during recording and persisted in SQLite.
 
+### GPS
+
+- View GPS receiver and fix status.
+- Inspect the current latitude and longitude and available receiver details.
+- View geotagged Wi-Fi observations on the geographic map.
+- Check whether location information is available for recorded observations.
+
+The GPS page displays only location data reported by the receiver and stored with observations. It does not infer a position when a usable fix is unavailable. GPS and geotagging can be controlled from the LCD **GPS** menu. See [GPS and Geotagging](GPS-and-Geotagging).
+
 ### Files
 
 - Browse finalized PCAPNG recordings and download them through the browser.
@@ -72,7 +81,7 @@ These records are populated during recording and persisted in SQLite.
 - View finalized capture count, storage used and free space.
 - Export or delete the last capture.
 
-The currently open capture is excluded from the finalized archive browser and file analysis. Exporting or deleting the last capture is blocked while a capture is open or recording is active.
+The currently open capture is excluded from the finalized archive browser and file analysis. Exporting or deleting the last capture is blocked while a capture is open or recording is active. GPS metadata is stored separately from the PCAPNG stream; keep any associated sidecar data together with the capture when preserving geotagged observations.
 
 ### Display
 
@@ -96,6 +105,10 @@ The browser theme follows the LCD settings. Each color palette has coordinated d
 - Power off the device.
 
 System actions require browser confirmation. Shutdown actions use the normal application shutdown path.
+
+## LCD menu organization
+
+On the device, WebUI, Diagnostics, Display and System are grouped under **Management**. GPS remains a separate root-level section for quick access to receiver state and geotagging controls. The browser uses its own page navigation, so Display and System remain directly available in the WebUI.
 
 ## Network and security notes
 
