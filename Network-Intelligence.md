@@ -44,8 +44,12 @@ Neighbor Discovery messages and their link-layer address options, plus DHCPv6 id
 
 TCP and UDP packets are grouped by protocol, endpoint pair and interface, with packets and bytes in each direction. TCP labels (`SYN`, `SYN-ACK`, `EST`, `FIN`, `RST`, `ACTIVE`) are direction-aware inferences from flags: a connection is labelled `EST` only after the reverse direction of the handshake was seen. This is not a full TCP state machine or stream reassembly. Evicted live conversations are written to SQLite as deltas so totals survive.
 
+## Match the right history to the question
+
+The interface filter limits the records shown in Network. To change the actual capture source, use **Capture → Source**. For observations tied to a position, see [GPS](GPS-and-Geotagging). A device can appear in the live analyzer before it appears in the persistent tables. The [Plugins](Plugins) WiGLE action is a separate, optional external lookup.
+
 ## Retention and visibility
 
 Devices, DHCP, DNS, ARP, IPv6 and conversation tables are pruned to the latest 5,000 rows per category. PCAPNG files are never pruned by this process.
 
-Network Intelligence is **recording-only**. Idle Live monitor updates the packet ledger, session statistics and Wi-Fi AP inventory in memory, but it does not create persistent Network records. See [Capture Analysis](Capture-Analysis) for the difference between live analysis and persistent network history.
+Network Intelligence is **recording-only**. Idle Live monitor updates the packet ledger, session statistics and Wi-Fi AP inventory and [Security](Security) counters in memory, but it does not create persistent Network records. See [Capture Analysis](Capture-Analysis) for the difference between live analysis and persistent network history.

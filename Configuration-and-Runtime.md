@@ -24,6 +24,7 @@ Trufflerr is configured by command-line flags, by a small JSON settings file, an
 | `-max-file-mib` | `128` | PCAPNG segment size; `0` disables splitting |
 | `-min-free-mib` | `256` | Pause recording below this free space; `0` disables |
 | `-verbose` | on if stdout is a terminal | One console line per beacon |
+| `-plugins` | `plugins` | Plugin root relative to the working directory or an absolute path |
 | `-version` | `false` | Print version and exit |
 
 `-drop` tokens: `ack`, `rts`, `cts`, `blockack` (or `ba`), `null` (or `nulldata`), `all`, `none`. `-minlen` must be zero or more. The filter is Wi-Fi only.
@@ -44,7 +45,29 @@ GPS enablement and geotagging preferences are saved with the other application s
 
 ## Choosing the interface
 
-An explicit `-iface` skips selection. Otherwise a saved interface is used or the selector appears on the LCD (or in the terminal when the LCD is disabled). A USB Wi-Fi adapter is a suggested default but is not required. If the chosen interface is missing from the filtered list, startup stops and prints the available names.
+`-iface` bypasses the chooser and must match a candidate after `-mode` filtering. Otherwise the LCD chooser confirms the highlighted entry after 10 seconds, or 5 seconds with one candidate. A terminal can provide an interactive fallback.
+
+For automatic startup, the saved Wi-Fi interface takes priority, followed by USB Wi-Fi, other Wi-Fi and finally Ethernet. A saved Ethernet selection alone does not force Ethernet when Wi-Fi is present. Use `-mode=ethernet` or a fixed `-iface` for predictable unattended operation. An interface-change restart can bypass the selector once using the saved choice.
+
+## Environment and defaults
+
+| Setting | Scope |
+|---|---|
+| `TRUFFLERR_GPS_DEVICE`, `TRUFFLERR_GPS_BAUD` | Runtime serial port and speed. See [GPS](GPS-and-Geotagging). |
+| `gps_enabled`, `gps_geotagging_enabled` | JSON settings. Both default to true when absent. |
+| `TRUFFLERR_INSTALL_PISUGAR=0` | Installation only. Skips battery manager setup. |
+| `TRUFFLERR_REF`, `TRUFFLERR_REPO_URL` | Installer clone only. |
+| Plugin `.env` | Per-plugin variables declared in its manifest. See [Plugins](Plugins). |
+
+For a persistent flag change, save open recordings and use `sudo systemctl edit trufflerr.service`. This example restricts selection to Ethernet. Keep both `ExecStart` lines to replace the packaged command.
+
+```ini
+[Service]
+ExecStart=
+ExecStart=/opt/trufflerr/trufflerr -lcd=1 -mode=ethernet
+```
+
+Run `sudo systemctl restart trufflerr.service`. A headless run has no LCD control for enabling WebUI or reading its PIN.
 
 ## Restarts
 

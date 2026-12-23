@@ -17,7 +17,7 @@ Trufflerr tracks several stages of its pipeline so you can tell *where* frames w
 | Current file bytes | Size of the active segment |
 | Free disk / Storage low | Latest free space and guard state |
 
-These counters are expected to differ. Kernel packets exceed saved packets whenever recording is off, the Wi-Fi filter rejects frames, or malformed metadata is skipped. The statistics ticker polls the kernel once per second; free space is refreshed every two seconds. Counters are atomic, so reading them does not block capture.
+These counters are expected to differ. Received packets can exceed saved packets while idle or paused. A socket filter can discard traffic before it reaches the handler. The statistics ticker polls the kernel once per second; free space is refreshed every two seconds. Counters are atomic, so reading them does not block capture.
 
 The WebUI exposes the capture diagnostics in **System → Capture diagnostics**; on the LCD they are grouped under **Management → Diagnostics**.
 
@@ -26,7 +26,7 @@ The WebUI exposes the capture diagnostics in **System → Capture diagnostics**;
 | Situation | What Trufflerr does | Operator action |
 |---|---|---|
 | Free space below `-min-free-mib` | Pauses recording, sets *Storage low*, keeps listening | Free space, then start again |
-| PCAPNG write error | Counts it, marks the capture failed and stops recording | Fix the cause, save, then start a new file |
+| PCAPNG write, flush or sync error | Counts it, marks the capture failed and stops recording | Fix the cause, save, then start a new file |
 | Ring metadata invalid | Counts *malformed* and skips the frame | Compare with `-ring=0` if frequent |
 | Ring setup fails | Stops startup with a hint | Use `-ring=0` |
 | LCD initialization fails | Logs and continues headless | Check SPI/GPIO or use `-lcd=0` |
@@ -57,3 +57,17 @@ The low-space pause and write failure are tracked separately so the UI can say w
 | Odd protocol label | Open the PCAPNG in an external analyzer; decoders are best-effort |
 
 Completeness depends on the radio, channel, buffers, CPU and storage speed. The counters expose several loss points but cannot prove that every frame was observed.
+
+## After an upgrade
+
+Check `sudo journalctl -u trufflerr.service -b -n 80 --no-pager` and `df -h /var/lib/trufflerr`. Save open captures before restarting.
+
+| Symptom | Next check |
+|---|---|
+| Installer stops at PWM | Check `dtoverlay=pwm-gpio,gpio=24` and kernel `CONFIG_PWM_GPIO`. The installer checks the controller even if a manual run can work headless. |
+| No plugins or old actions | Inspect `/var/lib/trufflerr/plugins`. Existing plugin directories are preserved. See [Plugins](Plugins). |
+| PiSugar offline | Check the independent server and run the [battery diagnostic](PiSugar). |
+| Browser clock clears | Check the WebUI connection. The clock expires after 15 seconds without status samples. |
+| GPS data arrives but coordinates vanish | A position expires after ten seconds. See [GPS](GPS-and-Geotagging). |
+| Security empty | Check the interface type, Live monitor and session reset history. See [Security](Security). |
+| Capture paused with Write failed | Inspect filesystem and storage errors. Check the last file for a partial report after closing it. Freeing space alone does not clear a write failure. |

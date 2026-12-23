@@ -1,6 +1,6 @@
 # Packet Processing
 
-Between the raw frame and anything displayed by Trufflerr sits `PacketInfo`, a compact best-effort decode produced once per frame.
+`PacketInfo` carries a compact decode for the analyzer and protocol views. The Wi-Fi inventory and security monitor also inspect 802.11 frames directly.
 
 ## PacketInfo
 
@@ -26,17 +26,19 @@ Every decoder checks lengths before reading. Wi-Fi data frames whose protected b
 
 ## The packet ledger
 
-`livePacketLedger` feeds **Analyzer → Live packets** and the WebUI Analyzer. It keeps counters and the latest packet for each protocol filter (`ALL`, `TCP`, `UDP`, `DNS`, `HTTP`, `ICMP`, `ICMPv6`, `ARP`, `EAPOL`, `LLDP`, `DHCP`, `DHCPv6`, `NTP`) plus a recent history of up to 32 packets. The LCD shows the latest packet and up to eight recent matches for the selected filter. It is reset when a new capture starts or when the session is reset.
+`livePacketLedger` feeds **Analyzer → Live packets** and the WebUI Analyzer. It keeps counters and the latest packet for each protocol filter (`ALL`, `TCP`, `UDP`, `DNS`, `HTTP`, `ICMP`, `ICMPv6`, `ARP`, `EAPOL`, `LLDP`, `DHCP`, `DHCPv6`, `NTP`) plus a recent history of up to 32 packets. The LCD shows the latest packet and up to eight recent matches for the selected filter. It is reset when a new capture starts or when the browser resets the session. The LCD reset leaves the ledger intact. See [Capture Analysis](Capture-Analysis).
 
 ## Fan-out
 
-After decoding, one `PacketInfo` is offered to several consumers, each with a separate purpose and lifetime:
+The frame handler distributes decoded information and management-frame observations to these views.
 
 | Consumer | Feeds | Persistent? |
 |---|---|---|
 | Packet ledger | Analyzer → Live packets; WebUI Analyzer | No |
 | Session statistics | Analyzer → Session stats; WebUI Analyzer | No |
 | Wi-Fi inventory | Analyzer → Wi-Fi APs; WebUI Analyzer | No |
+| Wi-Fi management frames and AP profiles | [Security](Security) | No |
+| GPS-tagged beacon and probe response sightings | GPS map | SQLite during recording with a usable fix and geotagging enabled |
 | Network intelligence | Network → Devices, DHCP, DNS, ARP, IPv6, Connections | Yes (SQLite), recording only |
 | Vendor capture index | Files → By vendor | Yes (`by-vendor/*.conf`), recording only |
 

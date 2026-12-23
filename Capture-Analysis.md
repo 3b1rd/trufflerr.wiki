@@ -10,6 +10,7 @@ Trufflerr's analysis layer answers "what is on this network?" both **during a li
 | Live packets | Analyzer → Live packets | In memory; latest plus recent matching packets |
 | Session statistics | Analyzer → Session stats | In memory |
 | Wi-Fi access points | Analyzer → Wi-Fi APs | In memory |
+| [Security](Security) | Home → Security | In-memory Wi-Fi counters, events and AP profile review |
 | Per-file report | Files → PCAP files → *file* → Report | Background analysis, cached by file metadata |
 | Export report | Files → PCAP files → *file* → Export report | Writes text and JSON files to `pcapng/exports/` |
 
@@ -17,17 +18,26 @@ The AP survey is part of **Analyzer**, not Network. There is no separate Network
 
 ## Live monitor
 
-When no capture file is open, **Live monitor** (Analyzer → Live monitor) can continue decoding incoming frames:
+While idle or paused, **Live monitor** (Analyzer → Live monitor) can continue decoding incoming frames:
 
 - Nothing is written to PCAPNG.
 - Network Intelligence is not persisted to SQLite and vendor capture indexes are not updated while idle.
-- The packet ledger, session statistics and Wi-Fi AP inventory stay in memory and disappear on restart or **Reset session**.
+- The packet ledger, session statistics, Security state and Wi-Fi AP inventory stay in memory and disappear on restart.
 
 Turn Live monitor off to stop idle analysis. The saved setting is `live_monitor_disabled` in `trufflerr.json`; older settings files default to Live monitor enabled. While recording, decoded frames feed the session statistics and packet views, and recording-time network observations are persisted.
 
 ## Live packet analyzer
 
-The Analyzer provides a protocol filter, a packet count for the selected filter, a latest-packet detail view and a short recent list of matching packets. Packet details include the fields decoded into `PacketInfo`, plus a bounded HEX/ASCII preview. The packet ledger is reset when a new capture starts or the session is reset.
+The Analyzer provides a protocol filter, a packet count for the selected filter, a latest-packet detail view and a short recent list of matching packets. Packet details include the fields decoded into `PacketInfo`, plus a bounded HEX/ASCII preview. Opening a new recording resets the packet ledger. Pausing and resuming keeps the current file.
+
+### Reset scope
+
+| Action | Cleared in 0.0.1.3 |
+|---|---|
+| LCD → Analyzer → Session stats → Reset session | Session statistics, AP inventory and Security. The recent packet ledger remains. |
+| WebUI → Analyzer → Reset session | The same three areas plus the packet ledger. |
+
+Neither action deletes recordings or SQLite history. To measure a single saved file independently of live counters, use its report.
 
 ## Session and file reports
 

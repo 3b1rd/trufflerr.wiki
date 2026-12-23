@@ -2,19 +2,24 @@
 
 This page describes a direct on-device installation for a **Raspberry Pi Zero / Zero W running 32-bit Raspberry Pi OS on ARMv6**. It builds Trufflerr on the Pi, installs the application, installs the systemd unit, enables it at boot, and starts the service.
 
-The installer pins Go **1.27.5** and verifies the official ARMv6 archive SHA-256 before extracting it. Go 1.27.5 is the current stable release listed by the official Go downloads page; the module declares Go 1.27.4. See [Go downloads](https://go.dev/dl/) and [Go release history](https://go.dev/doc/devel/release).
+The installer pins Go **1.27.5** and verifies the official ARMv6 archive SHA-256 before extracting it. The module requires Go 1.27.4 or newer. The installer replaces any existing `/usr/local/go` tree. See [Go downloads](https://go.dev/dl/) and [Go release history](https://go.dev/doc/devel/release).
 
 ## Before installing
 
 1. Use 32-bit Raspberry Pi OS on an ARMv6 board. Run `uname -m`; the result must be `armv6l` for the one-command installer below.
 2. Connect the LCD HAT and enable SPI. Run `sudo raspi-config`, open **Interface Options → SPI**, enable it, then reboot if SPI was just enabled.
-3. Make sure the Pi has working internet access.
+3. Check internet access and install `curl` before using the remote command. The service installer requires the Raspberry Pi OS `pwm-gpio` overlay and kernel support for `CONFIG_PWM_GPIO`.
+4. Decide whether to install [PiSugar](PiSugar). The default includes a separate battery manager with its own network services. Without a board, use the local command below with the opt-out variable. Review [GPS defaults](GPS-and-Geotagging) before recording.
 
 The included systemd unit starts Trufflerr with `-lcd=1`, so this installation expects the supported LCD HAT to be connected and SPI to be enabled. Trufflerr starts in an idle state; it does not begin packet recording automatically. Keep at least 1 GB of free storage for the Go toolchain, module cache, temporary source checkout, and build output. On a Pi Zero, close memory-heavy programs before starting the build; the installer limits the Go build to one worker.
 
+## Install from an extracted project
+
+From the directory containing `go.mod` and `deploy/`, run `sudo sh deploy/install-on-device.sh`. To skip Power Manager instead, run `sudo env TRUFFLERR_INSTALL_PISUGAR=0 sh deploy/install-on-device.sh`. The plugin files are still copied.
+
 ## One-command installation
 
-Copy and paste this command into a terminal on the Raspberry Pi:
+Run this from outside any checkout to install the published main branch. For unpublished local changes, use the extracted project above.
 
 ```sh
 bash -o pipefail -c 'curl -fsSL https://raw.githubusercontent.com/3b1rd/trufflerr/main/deploy/install-on-device.sh | sudo sh'
@@ -34,26 +39,20 @@ When run from a Trufflerr checkout, the script builds that local checkout and do
 
 ## What the installer does
 
-- Installs `ca-certificates`, `curl`, `git`, `iproute2`, and `iw` through APT.
+- Installs `ca-certificates`, `curl`, `git`, `iproute2`, `iw` and `python3` through APT.
 - Downloads the official `go1.27.5.linux-armv6l.tar.gz` archive from `go.dev`.
 - Verifies the archive against the published SHA-256 checksum before installing Go under `/usr/local/go`.
 - Adds `/usr/local/go/bin` to the login-shell PATH through `/etc/profile.d/go.sh`.
-- Clones the selected Trufflerr branch (default: `main`) into a temporary directory.
+- Uses the current checkout when available. Otherwise it clones the selected Trufflerr branch (default: `main`) into a temporary directory.
 - Builds a pure-Go ARMv6 Linux binary with `CGO_ENABLED=0` and a single build worker to reduce memory pressure on small boards.
+- Runs optional [PiSugar setup](PiSugar) and checks the GPIO24 backlight overlay. The latter is required by the service installer. It adds `dtoverlay=pwm-gpio,gpio=24` to the boot configuration if missing.
+- Seeds missing [plugin directories](Plugins) without replacing existing ones.
 - Installs the binary to `/opt/trufflerr/trufflerr`.
 - Creates `/var/lib/trufflerr` for configuration, capture files, indexes, and the SQLite database.
 - Installs `trufflerr.service`, enables it at boot, and restarts it.
 - Removes its temporary source checkout after installation.
 
-To install a different branch or tag, download the script first and set `TRUFFLERR_REF` when running it:
-
-```sh
-curl -fsSLo /tmp/trufflerr-install.sh https://raw.githubusercontent.com/3b1rd/trufflerr/main/deploy/install-on-device.sh
-sudo env TRUFFLERR_REF=<branch-or-tag> sh /tmp/trufflerr-install.sh
-rm -f /tmp/trufflerr-install.sh
-```
-
-Replace `<branch-or-tag>` with a branch or tag that exists in the repository.
+For a branch or tag, first check out that revision and run its local installer. When cloning outside a checkout, the script accepts `TRUFFLERR_REPO_URL` and `TRUFFLERR_REF` for its temporary source clone. These variables do not update a local checkout.
 
 ## Check the service
 
@@ -81,7 +80,8 @@ The service uses `/var/lib/trufflerr` as its working directory:
 
 ```text
 /var/lib/trufflerr/
-├── pcapng/                 # Capture files
+├── plugins/               # Plugin folders and private .env files
+├── pcapng/                 # Captures and optional .pcapng.gps.jsonl tracks
 ├── pcapng/exports/         # Exported capture files
 ├── by-vendor/              # Flat per-vendor .conf indexes
 ├── trufflerr.db            # SQLite device metadata
@@ -92,7 +92,7 @@ The executable is installed at `/opt/trufflerr/trufflerr`. The systemd unit is i
 
 ## Upgrade
 
-Run the one-command installer again. It rebuilds and replaces the binary, refreshes the unit file, and restarts the service. Existing settings, PCAPNG files, exports, and the SQLite database in `/var/lib/trufflerr` are kept.
+Follow the [upgrade checklist](Upgrade-Guide). Save the current capture, back up data and update your source tree first. The installer preserves existing plugin directories, including their code and secrets. After restart, verify the interface and re-enable WebUI if needed.
 
 ## Optional GPS receiver
 
@@ -110,7 +110,7 @@ From a Trufflerr source checkout:
 sudo sh ./deploy/uninstall-service.sh
 ```
 
-The uninstall script removes and disables the systemd unit but deliberately keeps `/opt/trufflerr` and `/var/lib/trufflerr` so the binary and captured data are not deleted. Remove those directories manually only when you are certain you no longer need them.
+The PiSugar service and the boot overlay remain configured. The uninstall script removes and disables the systemd unit but deliberately keeps `/opt/trufflerr` and `/var/lib/trufflerr` so the binary and captured data are not deleted. Remove those directories manually only when you are certain you no longer need them.
 
 ## Troubleshooting
 

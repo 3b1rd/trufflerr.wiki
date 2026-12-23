@@ -6,89 +6,35 @@
 
 ## LCD menu map
 
-The root menu is organized by task. Capture, analysis, network history, GPS and files remain directly accessible. Device configuration and maintenance functions are grouped under **Management**.
+Home opens with **Clock** highlighted. Select it to see the device weekday, local date, time with seconds and UTC offset. LEFT or OK returns to Home.
 
-```text
-Capture
-├── Start / Pause
-├── Save Capture
-├── Packets
-├── Started
-├── Source
-│   ├── Interface
-│   ├── Channels
-│   └── Dwell
-└── Drop filters
+| Home item | Main controls |
+|---|---|
+| Clock | Device time and date |
+| Capture | Start / Pause, Save Capture, Packets, Started, Source (Interface, Channels, Dwell), Drop filters |
+| Analyzer | Live monitor, Protocol, Live packets, Wi-Fi APs, Session stats and Reset session |
+| Network | Interface filter, Devices, IP Protocols (DHCP, DNS, ARP, IPv6), Connections |
+| [GPS](GPS-and-Geotagging) | GPS functions, Geotag captures, receiver and position fields |
+| [Security](Security) | Interface, Frame activity, AP profiles |
+| Files | PCAP files, By vendor, Last capture, Disk used, Free disk |
+| Management | [WebUI](WebUI), [Plugins](Plugins), Diagnostics, Display, System |
 
-Analyzer
-├── Live monitor
-├── Protocol
-├── Live packets
-│   ├── Latest
-│   └── Recent matching packets
-├── Wi-Fi APs
-│   ├── Sort (Signal / Name / Clients)
-│   ├── AP security summaries
-│   ├── AP channel summaries
-│   └── Access-point entries
-└── Session stats
+### Buttons
 
-Network
-├── Interface filter
-├── Devices
-├── IP Protocols
-│   ├── DHCP
-│   ├── DNS
-│   ├── ARP
-│   └── IPv6
-└── Connections
+| Input | Action |
+|---|---|
+| UP / DOWN | Move through the current list |
+| LEFT / RIGHT | Adjust an editable row. Else go back or open the selection. |
+| OK | Open, toggle or confirm. Follow the hint for actions that require two presses. |
+| KEY1 | Start, pause or resume recording. Use Save Capture to close the file. |
+| KEY2 | Open Diagnostics or return from it. |
+| KEY3 twice within 3 seconds | Request a service restart. Save open work first. |
 
-GPS
-├── Receiver status
-├── Coordinates
-│   ├── Decimal degrees (DD)
-│   ├── Degrees decimal minutes (DDM)
-│   └── Degrees minutes seconds (DMS)
-├── Altitude / Speed
-├── Satellites / HDOP
-└── GPS / Geotagging controls
-
-Files
-├── PCAP files
-│   └── Per file: Analysis · Size · Modified · Report · Export report
-├── By vendor
-│   └── Vendor → indexed capture files
-├── Last capture
-│   ├── Export Last
-│   └── Delete Last
-├── Disk used
-└── Free disk
-
-Management
-├── WebUI
-│   ├── WebUI server (ON / OFF)
-│   ├── Interface
-│   ├── IP
-│   └── Access PIN
-├── Diagnostics
-├── Display
-│   ├── Brightness
-│   ├── Color
-│   ├── Monochrome
-│   ├── Invert colors
-│   ├── Rotation
-│   └── Startup splash
-└── System
-    ├── Restart
-    ├── Exit
-    └── Power off
-```
-
-Diagnostics, WebUI, Display and System are grouped under **Management** instead of appearing as separate root-level entries. The WebUI server starts only when explicitly enabled. The GPS page is a separate root item so receiver status and location controls remain easy to reach.
+The browser has a different [navigation order](WebUI). On the LCD, **Management → WebUI** shows the automatically selected interface, IP and PIN.
 
 ### Navigation and dynamic lists
 
-`ui.go` models a menu as `menuItem` rows: an icon, a label, an optional live `value()` function, an action and optional children. Folders can construct their children when opened (`childrenFn`), which is used for live packets, access points, network records, captures, vendor indexes and report sections.
+`ui.go` keeps a stack of pages. A page may draw a custom body, as Clock does in `clock.go`. The standard list models a menu as `menuItem` rows: an icon, a label, an optional live `value()` function, an action and optional children. Folders can construct their children when opened (`childrenFn`), which is used for live packets, access points, network records, captures, vendor indexes and report sections.
 
 - Adjustable rows use left/right to change values; OK toggles or confirms where indicated.
 - Destructive actions use `confirmItem` and require two consecutive OK presses within the confirmation window.
@@ -120,4 +66,4 @@ Target: Raspberry Pi with the Waveshare 1.3-inch LCD HAT.
 | Startup splash | `splash.go` | Optional startup artwork |
 | GPS receiver | USB serial device | Compatible NMEA receiver; GPS is optional |
 
-If LCD initialization fails (for example, SPI is disabled or the device is missing), Trufflerr logs the error and continues headless. `-lcd=0` skips LCD initialization deliberately. The service runs as root because packet capture, monitor-mode changes and LCD GPIO/SPI/PWM access require elevated privileges.
+The service installer checks for a GPIO24 kernel PWM controller before installing the binary. This check can stop installation even though the application supports headless operation. If LCD initialization fails (for example, SPI is disabled or the device is missing), Trufflerr logs the error and continues headless. `-lcd=0` skips LCD initialization deliberately. The service runs as root because packet capture, monitor-mode changes and LCD GPIO/SPI/PWM access require elevated privileges.

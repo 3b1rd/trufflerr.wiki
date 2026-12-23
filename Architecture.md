@@ -1,10 +1,11 @@
 # Architecture
 
-Trufflerr is a single Linux binary. `cmd/trufflerr/main.go` calls `app.Run()`, and the application is split across two internal packages.
+Trufflerr is a single Linux binary. `cmd/trufflerr/main.go` calls `app.Run()`, and the application is split across three internal packages. Optional plugin actions run as separate processes.
 
 | Package | Role |
 |---|---|
 | `internal/app` | Startup, capture, decoding, analysis, controller state, LCD/GPIO/SPI/PWM, menu UI, WebUI, diagnostics, PCAPNG reading and writing |
+| `internal/plugin` | Manifest discovery and validation, limited subprocess execution, environment and results |
 | `internal/storage` | Data directories, SQLite index, OUI vendor lookup and per-vendor capture indexes |
 
 ## Design principles
@@ -25,6 +26,9 @@ Trufflerr is a single Linux binary. `cmd/trufflerr/main.go` calls `app.Run()`, a
 | Decoding | `packet_info.go`, `protocol_decode.go`, `eapol.go` |
 | Live monitor | `live_monitor.go` |
 | Analysis engine | `analysis.go`, `wifi_inventory.go`, `pcapng_reader.go`, `capture_report.go`, `report_format.go` |
+| Live Wi-Fi review | `wifi_security.go`, `wifi_inventory.go`, `insight_ui.go` |
+| Receiver and tracks | `gps.go`, `gps_serial.go`, `gps_nmea.go`, `gps_track.go` |
+| Clock and plugin UI | `clock.go`, `plugins.go`, `plugin_ui.go` |
 | Network intelligence | `network_intel.go`, `network_ui.go` |
 | LCD controller and UI | `control.go`, `ui.go`, `insight_ui.go`, `buttons.go`, `theme.go` |
 | WebUI | `webui.go`, `webui/index.html` (embedded single-page browser application) |
@@ -43,13 +47,17 @@ Trufflerr is a single Linux binary. `cmd/trufflerr/main.go` calls `app.Run()`, a
 4. updates the Wi-Fi access-point inventory and protocol observations;
 5. records Network Intelligence observations in SQLite and updates any matching OUI vendor capture indexes.
 
-**While idle**, the lock is released and, if Live monitor is enabled, frames are decoded into the packet ledger, session statistics and Wi-Fi AP inventory only. Nothing is written to PCAPNG, SQLite or the vendor index.
+**While idle or paused**, the lock is released and, if Live monitor is enabled, frames are decoded into the packet ledger, session statistics and Wi-Fi AP inventory. The Wi-Fi path also feeds [Security](Security). Nothing is written to PCAPNG, SQLite or the vendor index.
 
 The WebUI does not implement a second capture engine. It serves a browser interface over the same controller, live analysis state, storage and report jobs used by the LCD interface.
 
 ## Controller and callbacks
 
 `Controller` (`control.go`) carries the selected interface and kind, running state, filter configuration, channel presets and dwell, appearance settings, and Live monitor state. It exposes getters and setters and calls back into the runtime through `SetOnChange` (persist settings), `SetOnInterfaceRestart` and `SetOnServiceRestart`. The socket is attached with `attachSocket`, which also records whether the Wi-Fi kernel filter can be replaced live.
+
+## Pages and plugin execution
+
+`ui.go` keeps navigation in a page stack. The Clock page draws its own body inside the common navigation. The LCD and WebUI share a plugin manager. `internal/app/plugins.go` prepares inputs from application state. `internal/plugin` manages discovery, timeouts, process credentials and results without depending on the display or HTTP server. See [Plugins](Plugins).
 
 ## WebUI server
 
@@ -73,9 +81,10 @@ The hot path stays light: it holds `frameMu` only while recording, and the analy
 | Live devices, DHCP, ARP, conversations | Fixed caps | Oldest evicted; accumulated data persisted |
 | Session/report tables | 512 rows each | Lower-traffic half dropped; report marked truncated |
 | Wi-Fi inventory | 256 APs, 128 stations per AP | Stalest AP evicted |
-| SQLite history | 5,000 rows per category | Pruned periodically |
+| Security recent events | 64 events | Oldest events expire from the list |
+| SQLite network record history | 5,000 rows per category | Pruned periodically |
 | File-analysis cache | 4 reports | Oldest evicted |
 
 ## Package boundary
 
-`internal/app` depends on `internal/storage`, never the reverse. Platform-specific code (packet sockets, TPACKET rings, sysfs discovery, GPIO ioctls, SPI and PWM sysfs) lives in `app`; Wi-Fi mode changes use `ip` and `iw` rather than speaking nl80211 directly.
+`internal/app` imports `internal/storage` and `internal/plugin`. Neither imports the application. Platform-specific code (packet sockets, TPACKET rings, sysfs discovery, GPIO ioctls, SPI and PWM sysfs) lives in `app`; Wi-Fi mode changes use `ip` and `iw` rather than speaking nl80211 directly.

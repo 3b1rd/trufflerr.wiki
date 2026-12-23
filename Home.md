@@ -1,87 +1,37 @@
-# Trufflerr Wiki
+# Trufflerr • 0.0.1.3
 
 ![Trufflerr artwork banner](artwork.png)
 
-Trufflerr is a compact, passive Wi-Fi and Ethernet packet-capture appliance written in Go. A Linux device—typically a Raspberry Pi with a small LCD, joystick and three buttons—can capture through a compatible Wi-Fi adapter in monitor mode or from an Ethernet interface, inspect traffic locally, and save recordings as standard PCAPNG files. With a compatible USB GPS receiver, Trufflerr can also associate location information with recorded Wi-Fi observations.
+Trufflerr is a passive Wi-Fi and Ethernet recorder for Linux. Use the LCD and joystick on a Raspberry Pi or open the browser interface from a trusted local network. Monitor only networks and devices you are authorized to observe.
 
-Trufflerr can be operated from two interfaces:
+## First recording
 
-- **LCD menu:** standalone controls for capture, live analysis, network history, GPS, files and device management.
-- **WebUI:** an authenticated browser workspace served by the device on a selected local IPv4 interface. It provides remote access to capture, analysis, network intelligence, GPS observations, files, display settings and system controls.
+1. [Install on a Pi Zero](Installation) or [cross-compile on Linux](Build-for-Raspberry-Pi-ARMv6). Select the capture interface at startup. The recorder starts idle.
+2. Check **GPS → Geotag captures** before recording. GPS and geotagging default to on. A usable receiver fix can reveal your location in several files.
+3. Open **Capture** and start recording with **KEY1**. Press it again to pause or resume. Select **Save Capture** and confirm with two OK presses to close the file.
+4. Open **Files → PCAP files** and select the recording to read its report. In [WebUI](WebUI), download the PCAPNG and optional GPS track separately.
 
-Three design principles shape the code base:
+## Choose a view
 
-- **The raw frame comes first.** While recording, Trufflerr writes the original frame to PCAPNG before decoding it. GPS coordinates are associated metadata; they do not modify captured frames.
-- **Everything is bounded.** Live tables, histories, the SQLite index and the analysis engine have explicit limits, which matters on a single-core Raspberry Pi Zero.
-- **Passive by design.** Trufflerr listens to frames delivered by the selected interface. It does not transmit, inject or actively scan for networks.
+| Question | Where to look |
+|---|---|
+| Is the device time correct? | [Clock](Controller-UI-and-Hardware) shows local date, time and UTC offset. |
+| What is happening now? | [Analyzer](Capture-Analysis) shows packets, session statistics and Wi-Fi APs, even while idle with Live monitor enabled. |
+| Why does a Wi-Fi profile look unusual? | [Security](Security) groups management-frame activity and profile differences for review. |
+| Which observations survived a restart? | [Network](Network-Intelligence) shows recorded device and protocol history. |
+| Where was the receiver? | [GPS](GPS-and-Geotagging) separates live position, recorded tracks and geotagged sightings. |
+| How do I recover files or reports? | [Storage and data model](Storage-and-Data-Model) explains recordings, exports and vendor indexes. |
+| How do I check battery or system health? | [Plugins](Plugins) covers local readings, [PiSugar](PiSugar) setup and optional WiGLE lookups. |
+| Why did recording stop? | [Diagnostics](Diagnostics-and-Failure-Handling) distinguishes packet loss, low space and write failures. |
 
-## How a frame travels through Trufflerr
+## Upgrading from 0.0.1.0
 
-```text
-Wi-Fi / Ethernet interface
-        |
-   packet socket (Wi-Fi BPF) -> TPACKET_V3 ring
-        |
-   frame handler
-        |
-        +-- recording? yes -> PCAPNG writer (original frame)
-        |
-        '-- decode -> PacketInfo
-                      |-- packet ledger       -> Analyzer / Live packets
-                      |-- session statistics  -> Analyzer / Session stats
-                      |-- Wi-Fi AP inventory  -> Analyzer / Wi-Fi APs
-                      '-- network intelligence -> SQLite
-                           (recording only)      Devices, DHCP, DNS, ARP,
-                                                IPv6, Connections
+See the [upgrade checklist](Upgrade-Guide) before replacing the binary. In particular, copy the plugin folders when cross-building and check the independent PiSugar service. The [LCD controls](Controller-UI-and-Hardware) and [browser navigation](WebUI) now include Clock, Security and Plugins.
 
-USB GPS receiver -> NMEA parser -> position/status
-                                |-- LCD / WebUI GPS views
-                                '-- optional geotag metadata for observations
-```
+## Technical reference
 
-When recording is idle, **Live monitor** can continue feeding the in-memory packet ledger, session statistics and Wi-Fi AP inventory. It does not write PCAPNG, SQLite history or vendor capture indexes. GPS status can still be viewed independently; location metadata is associated with observations when GPS and geotagging are enabled and a usable fix is available.
+- [Configuration and runtime](Configuration-and-Runtime) covers flags, saved preferences and restarts.
+- [Architecture](Architecture), [capture pipeline](Capture-Pipeline) and [packet processing](Packet-Processing) trace incoming frames through the application.
+- [Testing and extension guide](Testing-and-Extension-Guide) covers Linux tests, plugins and display pages.
 
-## Main LCD menu
-
-```text
-Capture       Start / pause · save · packet count · source · drop filters
-Analyzer      Live monitor · protocol filter · Live packets · Wi-Fi APs · Session stats
-Network       Interface filter · Devices · IP Protocols · Connections
-GPS           Receiver status · coordinates · altitude · speed · geotagging
-Files         PCAP files · By vendor · Last capture · storage usage
-Management    WebUI · Diagnostics · Display · System
-```
-
-See [Controller, UI and Hardware](Controller-UI-and-Hardware) for the full menu map and navigation behaviour, and [GPS and Geotagging](GPS-and-Geotagging) for receiver setup and location data.
-
-## Pages
-
-**Setup**
-- [Installation](Installation)
-- [Build for Raspberry Pi ARMv6](Build-for-Raspberry-Pi-ARMv6)
-
-**Capture and analysis**
-- [Capture Pipeline](Capture-Pipeline): interfaces, monitor mode, receive ring, channel hopping and kernel filter.
-- [Packet Processing](Packet-Processing): `PacketInfo`, protocol decoders and the packet ledger.
-- [Capture Analysis](Capture-Analysis): live session statistics, Wi-Fi access-point survey and offline file reports.
-- [Network Intelligence](Network-Intelligence): devices, DHCP, DNS, ARP, IPv6 and TCP/UDP conversations.
-- [GPS and Geotagging](GPS-and-Geotagging): USB GPS receivers, position status, observation metadata and map view.
-
-**Files and internals**
-- [Storage and Data Model](Storage-and-Data-Model): PCAPNG, SQLite, GPS metadata, OUI lookup and per-vendor indexes.
-- [Architecture](Architecture): packages, frame lifecycle, concurrency and memory bounds.
-- [Configuration and Runtime](Configuration-and-Runtime): flags, saved preferences and restarts.
-
-**Interfaces and maintenance**
-- [Controller, UI and Hardware](Controller-UI-and-Hardware): LCD menu, icons, rendering, buttons and hardware.
-- [WebUI](WebUI): enabling the browser interface, login, pages and security notes.
-- [Diagnostics and Failure Handling](Diagnostics-and-Failure-Handling): counters, guards and troubleshooting.
-- [Testing and Extension Guide](Testing-and-Extension-Guide): automated tests, fuzzing and development recipes.
-
-## Project links
-
-- [Source repository](https://github.com/3b1rd/trufflerr)
-- [README](https://github.com/3b1rd/trufflerr#readme)
-- [MIT License](https://github.com/3b1rd/trufflerr/blob/main/LICENSE)
-
-Use Trufflerr only on networks and devices you own or are authorized to monitor. Treat recorded location data as sensitive information and store or share it accordingly.
+[Repository](https://github.com/3b1rd/trufflerr) · [README](https://github.com/3b1rd/trufflerr#readme) · [License](https://github.com/3b1rd/trufflerr/blob/main/LICENSE)

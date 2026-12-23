@@ -8,6 +8,7 @@ Trufflerr keeps several kinds of data, each with a different job:
 | Exported files | `pcapng/exports/` | Capture copies and text/JSON reports |
 | Derived history | `trufflerr.db` (SQLite) | Devices, DHCP, DNS, ARP, IPv6, conversations and capture/observation associations |
 | GPS metadata | JSON Lines sidecar associated with a capture | Timestamped GPS/location metadata for geotagged observations; separate from raw frames |
+| Plugin files | `plugins/<id>/` | Manifests, scripts and optional private `.env` files |
 | Preferences | `trufflerr.json` | Interface, channels, filters, GPS/geotagging and display preferences |
 | Vendor capture indexes | `by-vendor/*.conf` | Per-vendor references to PCAPNG files |
 
@@ -29,6 +30,8 @@ Paths are defined in `internal/storage`; `-config` and `-db` override the settin
 4. flush every second from the maintenance ticker;
 5. rotate to a new segment when `-max-file-mib` would be exceeded (`0` disables splitting);
 6. close on Save, rotation or shutdown, then flush vendor indexes so their final file sizes are recorded.
+
+Generated names skip both existing recordings and names with a surviving `.pcapng.gps.jsonl` track. Each segment has its own track path. A failed PCAPNG flush or sync stops recording. A GPS sample append failure is logged separately.
 
 The currently open recording is intentionally excluded from the finalized PCAPNG file browser and offline analysis until it is closed.
 
@@ -64,9 +67,16 @@ The storage setup migrates the older nested `by-vendor/<Vendor>/index.txt` layou
 
 The original PCAPNG stream remains unchanged: GPS coordinates are stored as associated metadata rather than inserted into or used to rewrite captured packet frames. When GPS and geotagging are enabled and a usable receiver fix is available, location information can be associated with Wi-Fi observations recorded during the capture.
 
-GPS metadata is written separately as a `.gps.jsonl` JSON Lines sidecar associated with the capture. The local SQLite index retains the associations needed to relate location observations to their capture context. This separation keeps the PCAPNG file compatible with standard packet-analysis tools. A missing or invalid GPS fix is not replaced with an estimated coordinate.
+A receiver track is stored as `<file>.pcapng.gps.jsonl`. SQLite stores sampled AP observations in `network_gps_observations`. Vendor indexes may contain `# GPS` records. All three can reveal location. See [GPS and Geotagging](GPS-and-Geotagging) for timestamps and sampling.
 
-The sidecar contains location information and may reveal the physical route or places where observations were collected. Treat it as sensitive capture data when copying, exporting or sharing archives. See [GPS and Geotagging](GPS-and-Geotagging).
+| Operation | Effect |
+|---|---|
+| Browse finalized files | The displayed footprint includes a regular track sidecar when present. |
+| Download PCAPNG in WebUI | Downloads the raw recording. Use **GPS track** separately if needed. |
+| Export Last | Copies the recording and any matching track to the exports directory. |
+| Delete Last | Removes the recording and attempts to remove the track, associated GPS observations and vendor references. Check the journal for cleanup errors. Independent exports and backups remain. |
+
+Save the current capture before exporting or deleting the last recording. Treat the entire working directory as private. It can also contain plugin credentials.
 
 ## Shutdown
 
@@ -74,4 +84,4 @@ On SIGINT or SIGTERM the runtime stops maintenance, stops recording, closes the 
 
 ## What is not stored
 
-Live monitor, the packet ledger, Session stats and the Wi-Fi AP inventory are in-memory views. They disappear on restart or session reset. Network Intelligence records, vendor capture indexes and enabled GPS observation metadata are written during recording. Reports are written only when you choose **Export report** (see [Capture Analysis](Capture-Analysis)).
+Live monitor is a saved preference. Its in-memory packet history, session statistics, AP inventory and Security state disappear on restart. [Reset scope](Capture-Analysis) differs between the LCD and browser. Network Intelligence records, vendor capture indexes and enabled GPS observation metadata are written during recording. Reports are written only when you choose **Export report** (see [Capture Analysis](Capture-Analysis)).

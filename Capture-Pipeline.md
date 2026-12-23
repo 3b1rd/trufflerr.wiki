@@ -9,7 +9,7 @@ How a frame gets from the radio or the wire into Trufflerr.
 - **Wi-Fi**: an interface with a `phy80211` directory. Trufflerr records its driver and whether it hangs off USB, and prefers a USB adapter as the default suggestion (not a requirement).
 - **Ethernet**: everything else whose sysfs `type` is `1` (`ARPHRD_ETHER`), excluding loopback. Bridges, VLAN interfaces, veth pairs and USB NICs therefore qualify.
 
-`-iface` skips the selector; otherwise the saved interface is reused or the LCD/terminal selector asks. `-mode` narrows the candidates to `wifi` or `ethernet`.
+`-iface` skips the selector; otherwise the selector uses a Wi-Fi-first automatic default. See [startup selection](Configuration-and-Runtime) for timeouts and the one-shot restart exception. `-mode` narrows the candidates to `wifi` or `ethernet`.
 
 ## Monitor mode
 
@@ -46,7 +46,9 @@ The Wi-Fi handler reads RSSI and the channel frequency from the radiotap header 
 
 ## Recording versus listening
 
-The socket is read continuously. **Start** opens a PCAPNG file and sets the running flag; **Save** closes it. While no file is open, **Analyzer → Live monitor** (default on) still feeds the in-memory packet, session and Wi-Fi AP views; see [Capture Analysis](Capture-Analysis).
+The socket is read continuously. **Start** opens a file, **Pause** leaves it open, **Resume** continues it and **Save** closes it. When idle or paused, Live monitor can still update the packet ledger, session statistics, AP inventory and [Security](Security) in memory. It does not append GPS samples or recorded observations. See [Capture Analysis](Capture-Analysis).
+
+The periodic write path checks both buffered writes and disk synchronization. A failed PCAPNG flush stops recording and raises a write error. Low space triggers a separate pause. See [Diagnostics](Diagnostics-and-Failure-Handling).
 
 | Source | PCAPNG link type |
 |---|---|

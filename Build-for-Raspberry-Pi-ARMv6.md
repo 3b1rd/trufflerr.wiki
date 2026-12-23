@@ -5,7 +5,7 @@ This page explains how to cross-compile Trufflerr on a regular Linux computer an
 ## Requirements
 
 - Linux build host (x86-64 is the common choice).
-- Go **1.27.4 or newer**. Use Go 1.27.5, the current stable patch release listed on the [official Go downloads page](https://go.dev/dl/).
+- Go **1.27.4 or newer**. The on-device installer pins Go 1.27.5.
 - Git and Make.
 - SSH access to the Raspberry Pi for transfer and installation.
 
@@ -13,7 +13,7 @@ Install Go from the [official Go downloads page](https://go.dev/dl/). On a Debia
 
 ```sh
 sudo apt-get update
-sudo apt-get install -y git make openssh-client
+sudo apt-get install -y git make openssh-client gcc libc6-dev
 ```
 
 ## Get the source
@@ -28,7 +28,9 @@ The examples build the repository's `main` branch. To build a specific release, 
 ```sh
 git fetch --tags
 git tag --list
-git checkout <tag-name>
+printf "Tag to build: "
+read -r TAG
+git checkout --detach "refs/tags/$TAG"
 ```
 
 ## Run tests on the build host
@@ -70,18 +72,23 @@ It should report an ELF 32-bit LSB executable for ARM. Do not copy an `amd64`, `
 
 ## Install the binary and systemd unit on the Pi
 
-The installer script expects four items in a source-like directory layout: the compiled binary at `build/trufflerr`, plus `deploy/install-service.sh`, `deploy/configure-backlight-pwm.sh` (called by the installer to set up the LCD backlight) and `deploy/trufflerr.service`. Transfer only these files to the Pi:
+Start with a trusted source tree. Transfer the binary, deployment scripts, unit and **plugin directories** together. Save any open recording first. The Pi needs SPI, GPIO24 PWM support, `iproute2`, `iw` and Python 3 for bundled plugins. Prepare the Pi with `sudo apt-get update` and `sudo apt-get install -y iproute2 iw python3`.
 
-```sh
-PI=pi@raspberrypi.local
-ssh "$PI" 'mkdir -p /tmp/trufflerr-stage/build /tmp/trufflerr-stage/deploy'
-scp build/trufflerr "$PI:/tmp/trufflerr-stage/build/trufflerr"
-scp deploy/install-service.sh deploy/configure-backlight-pwm.sh deploy/trufflerr.service \
-  "$PI:/tmp/trufflerr-stage/deploy/"
-ssh "$PI" 'chmod 755 /tmp/trufflerr-stage/build/trufflerr && cd /tmp/trufflerr-stage && sudo env BINARY=build/trufflerr sh ./deploy/install-service.sh'
+On the Linux build host, set `PI` to your SSH destination. This Bash example uses a unique staging directory and excludes plugin `.env` files.
+
+```bash
+(
+  set -euo pipefail
+  PI=pi@raspberrypi.local
+  stage=$(ssh "$PI" 'mktemp -d /tmp/trufflerr-stage.XXXXXXXX')
+  echo "Staging directory on the Pi: $stage"
+  tar --exclude='.env' --exclude='__pycache__' -cf - \
+    build/trufflerr deploy plugins | ssh "$PI" "tar -xf - -C '$stage'"
+  ssh -t "$PI" "cd '$stage' && chmod 755 build/trufflerr && sudo sh deploy/install-service.sh"
+)
 ```
 
-Replace `pi@raspberrypi.local` with the SSH username and hostname or IP address of your Raspberry Pi in each command.
+To skip [PiSugar](PiSugar), replace `sudo sh deploy/install-service.sh` in that command with `sudo env TRUFFLERR_INSTALL_PISUGAR=0 sh deploy/install-service.sh`. The default may download packages on the Pi. Remove the staging directory after verification.
 
 The installer places the binary in `/opt/trufflerr`, creates `/var/lib/trufflerr`, installs the service unit, and enables and starts `trufflerr.service`. It does not delete existing capture files or settings.
 
@@ -91,11 +98,7 @@ Check the service on the Pi:
 ssh pi@raspberrypi.local 'sudo systemctl status trufflerr.service'
 ```
 
-For subsequent binary updates, repeat the transfer and installation steps, then restart the service:
-
-```sh
-ssh pi@raspberrypi.local 'sudo systemctl restart trufflerr.service'
-```
+For updates, rebuild and repeat the transfer from the new source. The installer stops and starts the service. It keeps existing plugin folders, so review local differences separately. See [Upgrade Guide](Upgrade-Guide).
 
 ## Build targets
 

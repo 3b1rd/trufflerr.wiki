@@ -1,54 +1,52 @@
 # GPS and Geotagging
 
-Trufflerr can read location data from a compatible USB GPS receiver and associate geographic metadata with passive Wi-Fi observations. GPS is optional: packet capture and ordinary PCAPNG recording continue to work when no receiver is connected or a location fix is unavailable.
+A GPS fix describes **where the receiver was** when it heard a frame. It does not locate the access point. Recording works without a receiver. Both GPS functions and geotagging default to enabled when the corresponding settings are missing.
 
-## Receiver support
+## Choose what to record
 
-The GPS integration reads an NMEA data stream from a USB-connected receiver exposed by Linux as a serial device. The VK-172 receiver based on the u-blox 7 chipset is a supported reference device from project testing; other receivers may work when they provide a compatible NMEA stream and are recognized by the operating system.
+| Goal | LCD → GPS | WebUI → Display |
+|---|---|---|
+| See a live position without saving new geotags | GPS functions on, Geotag captures off | GPS functions on, GPS geotagging off |
+| Record a track with a fresh fix | Both on, then start capture | Both on, then start capture |
+| Stop the receiver monitor | GPS functions off | GPS functions off |
 
-Connect the receiver to the device and allow it to obtain a satellite fix. Reception depends on antenna placement, sky visibility and local conditions. Indoors or near obstructions, the receiver may report no fix or only partial information.
+The settings survive restarts. Turning them off leaves earlier location records intact. In **GPS** check USB link, NMEA RX, Last data, fix quality, satellites and HDOP. The LCD shows coordinates in decimal degrees, degrees and decimal minutes, and degrees/minutes/seconds. Altitude and speed depend on receiver output.
 
-## GPS controls
+## Select a receiver
 
-Open **GPS** from the LCD root menu to view receiver status and location information. GPS and geotagging controls can be enabled or disabled from this section. Their preferences are saved, so the selected state is retained after an application restart.
+Use a USB serial receiver with NMEA output, such as a VK-172 (u-blox 7). The parser accepts GGA, RMC and GLL from different talkers. Enable NMEA on binary-only receivers. The default serial format is 9600 baud, 8N1.
 
-The GPS view can show:
+Automatic discovery takes the first sorted candidate under `/dev/serial/by-id/`, `/dev/ttyACM*` or `/dev/ttyUSB*`. With multiple serial devices, pin the correct device before trying different rates. Run `ls -l /dev/serial/by-id/` and prefer a stable path when available.
 
-- Receiver/fix status.
-- Latitude and longitude.
-- Altitude and speed when reported by the receiver.
-- Satellite count and HDOP when available.
-- Position in three coordinate formats:
-  - **DD:** decimal degrees.
-  - **DDM:** degrees and decimal minutes.
-  - **DMS:** degrees, minutes and seconds.
+Save the active recording. Run `sudo systemctl edit trufflerr.service` and adapt this example to the receiver.
 
-A value that is unavailable from the receiver is shown as unavailable rather than being inferred. Coordinates should be treated as valid only when the receiver reports a usable fix.
+```ini
+[Service]
+Environment=TRUFFLERR_GPS_DEVICE=/dev/ttyACM0
+Environment=TRUFFLERR_GPS_BAUD=auto
+```
 
-## Geotagging observations
+Run `sudo systemctl restart trufflerr.service`. Auto mode cycles through 9600, 4800, 38400, 115200, 57600 and 19200 on the selected port, allowing four seconds for a sentence. Set a fixed rate from this list for slower receivers.
 
-When GPS is enabled and geotagging is turned on, Trufflerr can associate the current GPS position with Wi-Fi observations recorded during a capture. Location is metadata about the observation; it does not change the original 802.11 frame written to PCAPNG.
+## Interpret the map and files
 
-GPS metadata is stored separately from the raw packet stream, using a `.gps.jsonl` JSON Lines sidecar associated with the capture. Capture and observation metadata are also associated with the local index so the application can relate location records to the relevant capture. This keeps the original PCAPNG file standards-compatible and allows ordinary packet-analysis tools to open it without GPS-specific extensions.
+| Output | What it contains |
+|---|---|
+| WebUI GPS position | Current receiver status from `/api/gps`. A position expires after 10 seconds without a fresh fix, even if other sentences arrive. |
+| GPS track | During recording, Trufflerr samples an available fix at most once every five seconds. The first sample creates `name.pcapng.gps.jsonl`. Each line contains UTC `fixAt` (fix received) and `timestamp` (sample taken). |
+| Geotagged network observations | Recorded Wi-Fi beacons and probe responses with a usable fix. SQLite samples each BSSID at most once every ten seconds. The browser reads `/api/gps/observations`. |
+| Vendor index | A matching `by-vendor/*.conf` entry can include GPS summary metadata. |
 
-Geotagging is only as accurate as the receiver fix and the time/location association. A missing fix does not imply a known location. Observations collected without a usable fix should be treated as non-geotagged.
+The browser uses Leaflet from unpkg and OpenStreetMap tiles. A browser without internet access can show receiver values while maps remain blank. Tile requests can reveal the area being viewed to the tile provider.
 
-## WebUI map
-
-The WebUI includes a **GPS** workspace for receiver status, current position and the geographic view of recorded, geotagged Wi-Fi observations. The map displays location data available in the local capture history; it is not an active network scanner and does not cause the device to transmit.
-
-The LCD GPS page is intended for quick status checks. Use the browser workspace when a larger geographic view is more convenient.
+**Files → GPS track** downloads the track separately from the PCAPNG. **Export Last** copies both when the track exists. Review the [storage guide](Storage-and-Data-Model) before sharing a backup. A track can exist without any mapped Wi-Fi observations.
 
 ## Troubleshooting
 
-| Symptom | What to check |
+| Symptom | Check |
 |---|---|
-| GPS is not detected | Confirm the USB receiver is connected and Linux exposes its serial interface. |
-| Receiver is detected but there is no fix | Move the antenna to a location with a clearer view of the sky and allow it time to acquire satellites. |
-| Coordinates are missing | Check receiver/fix status; coordinates are not inferred when a usable fix is unavailable. |
-| No locations appear on the map | Confirm GPS and geotagging are enabled and that the capture contains observations recorded with a usable fix. |
-| Position seems inaccurate | Check satellite count and HDOP, antenna placement and the receiver's reported fix quality. |
-
-## Privacy and responsible use
-
-Geotags can reveal where a device and its operator were located. Keep GPS sidecar files and capture archives private, and share them only when you have considered the location information they contain. Use passive capture and geotagging only on networks and devices you own or are authorized to monitor.
+| No receiver | Confirm the selected port exists and the service can open it. Check the journal for a bad path or baud rate. |
+| Serial link open but no messages | Check NMEA output and speed. A silent stream is reopened after 15 seconds. |
+| Messages but no position | Move to a clearer view of the sky and check fix quality. A serial connection alone gives no location. |
+| Position visible, map history empty | Check geotagging and active recording. Idle or paused monitoring does not add recorded sightings. |
+| Missing track | Check for a fresh fix during recording and inspect journal messages about sidecar writes. A very short capture may have no sample. |

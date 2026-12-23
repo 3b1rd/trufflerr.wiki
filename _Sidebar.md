@@ -1,25 +1,31 @@
-[[Home]]
+[Home](Home) · 0.0.1.3
 
-**Getting started**
-- [[Installation]]
-- [[Build for Raspberry Pi ARMv6]]
+**Setup**
 
-**Capture and analysis**
-- [[Capture Pipeline]]
-- [[Packet Processing]]
-- [[Capture Analysis]]
-- [[Network Intelligence]]
-- [[GPS and Geotagging]]
+- [Installation](Installation)
+- [Upgrade from 0.0.1.0](Upgrade-Guide)
+- [ARMv6 cross-build](Build-for-Raspberry-Pi-ARMv6)
+- [Configuration](Configuration-and-Runtime)
 
-**Files and internals**
-- [[Storage and Data Model]]
-- [[Architecture]]
-- [[Configuration and Runtime]]
+**Device and browser**
 
-**Interfaces and hardware**
-- [[Controller-UI-and-Hardware]]
-- [[WebUI]]
+- [LCD and buttons](Controller-UI-and-Hardware)
+- [WebUI](WebUI)
+- [Plugins](Plugins)
+- [PiSugar](PiSugar)
 
-**Development and troubleshooting**
-- [[Diagnostics and Failure Handling]]
-- [[Testing and Extension Guide]]
+**Recording and review**
+
+- [Capture analysis](Capture-Analysis)
+- [Security](Security)
+- [Network history](Network-Intelligence)
+- [GPS and geotagging](GPS-and-Geotagging)
+- [Files and storage](Storage-and-Data-Model)
+- [Diagnostics](Diagnostics-and-Failure-Handling)
+
+**Development**
+
+- [Architecture](Architecture)
+- [Capture pipeline](Capture-Pipeline)
+- [Packet processing](Packet-Processing)
+- [Tests and extensions](Testing-and-Extension-Guide)
